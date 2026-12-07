@@ -127,7 +127,13 @@ export class Player extends EventTarget {
     if (this.hls) { this.hls.destroy(); this.hls = null; }
     if (s.kind === "hls") {
       if (window.Hls && window.Hls.isSupported()) {
-        this.hls = new window.Hls({ enableWorker: false, startLevel: -1 });
+        this.hls = new window.Hls({
+          enableWorker: false, startLevel: -1,
+          // hls.js keeps everything already played (backBufferLength: Infinity)
+          // and reads up to 10 min ahead. For 160 kbps audio 30 s each way is
+          // plenty: seeking back a little stays instant, memory stays flat.
+          backBufferLength: 30, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 8 * 1000 * 1000,
+        });
         this.hls.loadSource(s.url);
         this.hls.attachMedia(this.audio);
       } else if (this.audio.canPlayType("application/vnd.apple.mpegurl")) {

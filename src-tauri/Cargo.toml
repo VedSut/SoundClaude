@@ -27,6 +27,11 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 
+[target.'cfg(windows)'.dependencies]
+# same versions as tauri's own WebView2 bindings: page visibility and memory level
+webview2-com = "0.39"
+windows-core = "0.62"
+
 [profile.release]
 opt-level = 3
 lto = true

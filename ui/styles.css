@@ -211,6 +211,9 @@ body.booting #app { visibility: hidden; }
 .track:active { background: var(--surface); }
 .t-art { position: relative; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--line); }
 .t-art img { width: 100%; height: 100%; object-fit: cover; }
+/* rows far off screen are not laid out or painted (and the playing row's
+   equaliser stops animating while scrolled away) */
+.tracks > li { content-visibility: auto; contain-intrinsic-size: auto 64px; }
 .t-art .eq { position: absolute; inset: 0; display: none; align-items: flex-end; justify-content: center; gap: 3px; padding-bottom: 13px; background: rgba(0,0,0,.45); }
 .track.playing .eq { display: flex; }
 .eq i { width: 3px; height: 20px; background: #fff; border-radius: 2px; transform-origin: bottom; animation: eq 1s var(--ease-io) infinite alternate; }

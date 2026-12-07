@@ -110,6 +110,33 @@ fn autostart(app: AppHandle, on: Option<bool>) -> Result<bool, String> {
     m.is_enabled().map_err(|e| e.to_string())
 }
 
+/// Hides or shows a window together with its page. Tauri's `hide()` only hides
+/// the window: the page inside keeps rendering. Hidden, the page stops drawing
+/// (CSS animations, canvas) and WebView2 is asked to keep its memory low; the
+/// audio keeps playing.
+fn park(w: &WebviewWindow, hidden: bool) {
+    if hidden {
+        let _ = w.hide();
+    }
+    #[cfg(windows)]
+    let _ = w.with_webview(move |pv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        let c = pv.controller();
+        let _ = c.SetIsVisible(!hidden);
+        if let Ok(w19) = c.CoreWebView2().and_then(|v| v.cast::<ICoreWebView2_19>()) {
+            let level = if hidden { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+            let _ = w19.SetMemoryUsageTargetLevel(level);
+        }
+    });
+    if !hidden {
+        let _ = w.show();
+    }
+}
+
+
 fn mini_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(w) = app.get_webview_window("mini") {
         return Ok(w);
@@ -164,11 +191,11 @@ async fn mini_show(app: AppHandle, pinned: bool, x: Option<i32>, y: Option<i32>)
         }
     }
     mini.set_always_on_top(pinned).map_err(e)?;
-    mini.show().map_err(e)?;
+    park(&mini, false);
     let _ = mini.unminimize();
     let _ = mini.set_focus();
     if let Some(main) = app.get_webview_window("main") {
-        main.hide().map_err(e)?;
+        park(&main, true);
     }
     let _ = app.emit("mini-shown", ());
     Ok(())
@@ -178,7 +205,7 @@ async fn mini_show(app: AppHandle, pinned: bool, x: Option<i32>, y: Option<i32>)
 #[tauri::command]
 async fn mini_hide(app: AppHandle) -> Result<(), String> {
     if let Some(mini) = app.get_webview_window("mini") {
-        let _ = mini.hide();
+        park(&mini, true);
     }
     let _ = app.emit("mini-hidden", ());
     show_main(app)
@@ -187,7 +214,7 @@ async fn mini_hide(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn show_main(app: AppHandle) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("no_window")?;
-    w.show().map_err(|e| e.to_string())?;
+    park(&w, false);
     let _ = w.unminimize();
     let _ = w.set_focus();
     Ok(())
@@ -212,7 +239,7 @@ fn quit(app: AppHandle) {
 fn mini_close(app: AppHandle) {
     if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
         if let Some(w) = app.get_webview_window("mini") {
-            let _ = w.hide();
+            park(&w, true);
         }
     } else {
         app.exit(0);
@@ -236,7 +263,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn restore_from_tray(app: &AppHandle) {
     if let Some(mini) = app.get_webview_window("mini") {
         if mini.is_visible().unwrap_or(false) {
-            let _ = mini.hide();
+            park(&mini, true);
             let _ = app.emit("mini-hidden", ());
         }
     }
@@ -295,6 +322,20 @@ pub fn run() {
             // decides between it and the mini player; show it anyway if the UI
             // has not done so in a few seconds.
             let handle = app.handle().clone();
+            // Measurement hook (debug builds only): SC_TEST=play starts playback,
+            // SC_TEST=play,hide also hides the main window like the tray does.
+            #[cfg(debug_assertions)]
+            if let Ok(test) = std::env::var("SC_TEST") {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(12));
+                    if test.contains("play") { let _ = h.emit("tray", "toggle"); }
+                    if test.contains("hide") {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        if let Some(w) = h.get_webview_window("main") { park(&w, true); }
+                    }
+                });
+            }
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
                 let shown = |l: &str| handle.get_webview_window(l).and_then(|w| w.is_visible().ok()).unwrap_or(false);
@@ -309,7 +350,11 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                     api.prevent_close();
-                    let _ = w.hide();
+                    if let Some(ww) = w.app_handle().get_webview_window(w.label()) {
+                        park(&ww, true);
+                    } else {
+                        let _ = w.hide();
+                    }
                 } else {
                     // the other window is hidden: closing either one quits
                     w.app_handle().exit(0);
