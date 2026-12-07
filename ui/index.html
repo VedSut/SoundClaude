@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoundClaude</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/hls.light.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body class="booting">
+
+  <!-- First-launch intro. Removed from the DOM when it ends. -->
+  <div id="intro" aria-hidden="true">
+    <div class="intro-word"><span class="intro-letters">SoundClaude</span></div>
+  </div>
+  <canvas id="intro-canvas" aria-hidden="true"></canvas>
+  <button class="intro-skip" type="button">Пропустить</button>
+
+  <div id="app">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="2.4" height="4" rx="1.2"/><rect x="7" y="7" width="2.4" height="10" rx="1.2"/><rect x="11" y="3.5" width="2.4" height="17" rx="1.2"/><rect x="15" y="6" width="2.4" height="12" rx="1.2"/><rect x="19" y="9" width="2.4" height="6" rx="1.2"/></svg>
+        <span data-tauri-drag-region>SoundClaude</span>
+      </div>
+      <label class="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search-input" type="search" placeholder="Треки и исполнители" autocomplete="off" spellcheck="false">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <div class="win" role="group" aria-label="Окно">
+        <button type="button" data-win="min" aria-label="Свернуть"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+        <button type="button" data-win="max" aria-label="Развернуть"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+        <button type="button" data-win="close" aria-label="Закрыть"><svg viewBox="0 0 12 12"><path d="m3 3 6 6M9 3 3 9"/></svg></button>
+      </div>
+    </header>
+
+    <!-- Signed out -->
+    <section id="login" class="login" hidden>
+      <div class="login-wave">
+        <canvas id="login-wave" data-intro-target></canvas>
+      </div>
+      <div class="login-body">
+        <h1 class="login-title">Ваш SoundCloud в&nbsp;отдельном окне</h1>
+        <div class="login-side">
+          <p class="login-lead">Вход проходит в браузере, которым вы пользуетесь каждый день. Пароль приложение не видит.</p>
+          <div class="login-actions">
+            <button id="login-btn" class="btn btn-signal" type="button">
+              <span class="btn-label">Войти через браузер</span>
+            </button>
+            <div class="login-wait" hidden>
+              <span class="pulse" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              <span>Подтвердите вход в открывшемся браузере</span>
+              <button id="login-cancel" class="link" type="button">Отменить</button>
+            </div>
+          </div>
+          <p class="login-error" role="alert" hidden></p>
+
+          <details class="keys" id="keys">
+            <summary>Ключи приложения SoundCloud</summary>
+            <ol class="keys-steps">
+              <li>Зарегистрируйте приложение на <button class="link" type="button" data-open="https://soundcloud.com/you/apps">soundcloud.com/you/apps</button>.</li>
+              <li>В поле адреса возврата укажите
+                <span class="copy-field"><code id="redirect-uri">http://127.0.0.1:8976/callback</code><button class="link" type="button" id="copy-redirect">Скопировать</button></span>
+              </li>
+              <li>Вставьте выданные ключи:</li>
+            </ol>
+            <form id="keys-form" class="keys-form" autocomplete="off">
+              <label><span>Client ID</span><input name="client_id" required spellcheck="false"></label>
+              <label><span>Client Secret</span><input name="client_secret" type="password" spellcheck="false" placeholder=""></label>
+              <button class="btn btn-ink" type="submit">Сохранить ключи</button>
+              <span class="keys-saved" hidden>Сохранено</span>
+            </form>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Signed in -->
+    <nav class="side" hidden aria-label="Разделы">
+      <span class="side-indicator" aria-hidden="true"></span>
+      <a href="#/feed" data-route="feed"><svg viewBox="0 0 24 24"><path d="M4 12h3l2-6 4 12 2-6h5"/></svg>Лента</a>
+      <a href="#/likes" data-route="likes"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>Лайки</a>
+      <a href="#/playlists" data-route="playlists"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="M20 16.5V7l-2 .8"/></svg>Плейлисты</a>
+      <a href="#/search" data-route="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>Поиск</a>
+      <div class="side-me">
+        <img class="me-avatar" alt="">
+        <div class="me-text">
+          <span class="me-name"></span>
+          <button id="logout" class="link" type="button">Выйти</button>
+        </div>
+      </div>
+    </nav>
+
+    <main id="view" hidden tabindex="-1"></main>
+
+    <footer class="dock" hidden>
+      <button class="dock-art" type="button" aria-label="Открыть плеер">
+        <img alt="">
+      </button>
+      <div class="dock-meta">
+        <span class="dock-title">Ничего не играет</span>
+        <span class="dock-artist">Выберите трек в ленте</span>
+      </div>
+      <div class="dock-controls">
+        <button type="button" class="icon-btn" data-act="prev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M18 6 9.5 12 18 18Z" class="fill"/></svg></button>
+        <button type="button" class="play-btn" data-act="toggle" aria-label="Слушать">
+          <svg viewBox="0 0 24 24"><path class="pp" d="M8 5.5v13l10.5-6.5z"/></svg>
+        </button>
+        <button type="button" class="icon-btn" data-act="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
+      </div>
+      <div class="dock-wave">
+        <span class="time cur">0:00</span>
+        <canvas id="dock-wave"></canvas>
+        <span class="time dur">0:00</span>
+      </div>
+      <div class="dock-end">
+        <button type="button" class="icon-btn like-btn" data-act="like" aria-label="Нравится" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg></button>
+        <label class="volume">
+          <button type="button" class="icon-btn" data-act="mute" aria-label="Звук"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" class="fill"/><path class="vol-wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg></button>
+          <input type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость">
+        </label>
+      </div>
+    </footer>
+
+    <!-- Full-window now playing -->
+    <section id="stage" class="stage" hidden aria-label="Сейчас играет">
+      <button class="stage-close icon-btn" type="button" aria-label="Свернуть плеер"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div class="stage-top">
+        <img class="stage-art" alt="">
+        <div class="stage-meta">
+          <h2 class="stage-title"></h2>
+          <button class="stage-artist link" type="button"></button>
+          <div class="stage-stats"></div>
+        </div>
+      </div>
+      <div class="stage-bottom">
+        <div class="stage-controls">
+          <button type="button" class="icon-btn" data-act="prev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M18 6 9.5 12 18 18Z" class="fill"/></svg></button>
+          <button type="button" class="play-btn play-btn-xl" data-act="toggle" aria-label="Слушать"><svg viewBox="0 0 24 24"><path class="pp" d="M8 5.5v13l10.5-6.5z"/></svg></button>
+          <button type="button" class="icon-btn" data-act="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
+          <span class="time cur">0:00</span><span class="time-sep">/</span><span class="time dur">0:00</span>
+        </div>
+        <canvas id="stage-wave"></canvas>
+      </div>
+    </section>
+
+    <div class="toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>

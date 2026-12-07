@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Rust / Tauri build output
+src-tauri/target/
+src-tauri/gen/
+
+# Local secrets and sessions (the app keeps them in %APPDATA%, never in the repo)
+.env
+.env.*
+config.json
+session.json
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
