@@ -21,7 +21,8 @@ const mix = (c1, c2, t) => {
 const T = { line: 0, bars: 560, word: 950, sweep: 1500, sweepEnd: 2700, exit: 2850, fly: 820, end: 3800 };
 
 /**
- * @param {{peaks:number[], target?:HTMLCanvasElement, targetWave?:import('./wave.js').Wave, targetColor?:string, onReveal?:()=>void}} o
+ * @param {{peaks:number[], target?:HTMLCanvasElement, targetWave?:import('./wave.js').Wave, targetColor?:string, onReveal?:()=>void, speed?:number}} o
+ *   speed: 1 on the first launch, a little faster on later ones.
  * @returns {Promise<void>}
  */
 export function playIntro(o) {
@@ -30,6 +31,8 @@ export function playIntro(o) {
   const skip = document.querySelector(".intro-skip");
   const app = document.getElementById("app");
   const body = document.body;
+  const k = o.speed || 1;              // playback rate of the whole sequence
+  const ms = (v) => v / k;            // a duration at that rate
 
   const finish = () => {
     intro.remove(); canvas.remove(); skip.remove();
@@ -85,11 +88,11 @@ export function playIntro(o) {
     const showWord = () => {
       wordShown = true;
       letters.forEach((s, i) => s.animate([{ transform: "translateY(110%)" }, { transform: "translateY(0)" }],
-        { duration: 760, delay: i * 42, easing: "cubic-bezier(.16,1,.3,1)", fill: "forwards" }));
+        { duration: ms(760), delay: ms(i * 42), easing: "cubic-bezier(.16,1,.3,1)", fill: "forwards" }));
     };
     const hideWord = () => {
       letters.forEach((s, i) => s.animate([{ transform: "translateY(0)" }, { transform: "translateY(-115%)" }],
-        { duration: 420, delay: i * 22, easing: "cubic-bezier(.7,0,.84,0)", fill: "forwards" }));
+        { duration: ms(420), delay: ms(i * 22), easing: "cubic-bezier(.7,0,.84,0)", fill: "forwards" }));
     };
     const reveal = () => {
       revealed = true;
@@ -97,18 +100,18 @@ export function playIntro(o) {
       o.onReveal && o.onReveal();
       const R = Math.hypot(Math.max(originX, W - originX), Math.max(originY, H - originY));
       app.animate([{ clipPath: `circle(0px at ${originX}px ${originY}px)` }, { clipPath: `circle(${R}px at ${originX}px ${originY}px)` }],
-        { duration: 900, easing: "cubic-bezier(.65,0,.35,1)", fill: "forwards" });
+        { duration: ms(900), easing: "cubic-bezier(.65,0,.35,1)", fill: "forwards" });
     };
 
-    const skipTo = () => { const now = performance.now(); if (now - t0 < T.exit) t0 = now - T.exit; };
+    const skipTo = () => { const now = performance.now(); if ((now - t0) * k < T.exit) t0 = now - ms(T.exit); };
     skip.onclick = skipTo;
     addEventListener("keydown", skipTo, { once: true });
-    setTimeout(() => body.classList.add("intro-ready"), 700);
+    setTimeout(() => body.classList.add("intro-ready"), ms(700));
 
     let last = performance.now();
     const frame = (now) => {
-      const t = now - t0;
-      const dt = Math.min(0.033, (now - last) / 1000); last = now;
+      const t = (now - t0) * k;          // timeline time: T.* stay in first-launch units
+      const dt = Math.min(0.033, (now - last) / 1000) * k; last = now;
       ctx.clearRect(0, 0, W, H);
 
       if (t >= T.word && !wordShown) showWord();

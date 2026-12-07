@@ -32,6 +32,7 @@ const pref = {
   get pin() { return localStorage.getItem("sc.pin") !== "0"; },
   get startMini() { return localStorage.getItem("sc.startMini") === "1"; },
   get tray() { return localStorage.getItem("sc.tray") !== "0"; },
+  get intro() { return localStorage.getItem("sc.intro") !== "0"; },
   set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
 };
 const calm = () => reduceMotion || pref.calm;
@@ -711,8 +712,7 @@ function renderSettings() {
             `<button class="chip" type="button" role="radio" data-theme-pick="${v}" aria-checked="${window.scTheme?.get() === v}">${n}</button>`).join("")}</div></div>
         ${setRow("s-rail", "Панель «Сейчас играет»", "Обложка и очередь треков справа, когда окно достаточно широкое.", pref.rail)}
         ${setRow("s-calm", "Сдержанные анимации", "Без движения букв, вспышек и переходов. Удобно на слабых компьютерах.", pref.calm)}
-        <div class="set-row"><div class="set-text"><b>Заставка</b><span>Показать приветственную анимацию при следующем запуске.</span></div>
-          <button class="btn btn-ghost" type="button" id="s-intro">Показать снова</button></div>
+        ${setRow("s-intro", "Заставка при запуске", "Волна и логотип при каждом открытии окна. Пропускается любой клавишей.", pref.intro)}
       </section>
       <p class="set-foot">SoundClaude 0.1.0. Музыка и данные — SoundCloud.</p>
     </div>`;
@@ -732,6 +732,7 @@ function renderSettings() {
         catch (err) { s.setAttribute("aria-checked", !on); toast("Не удалось изменить автозапуск: " + err); }
         s.disabled = false;
       } else if (s.id === "s-startmini") pref.set("startMini", on);
+      else if (s.id === "s-intro") pref.set("intro", on);
       else if (s.id === "s-tray") { pref.set("tray", on); invoke("set_close_to_tray", { on }).catch(() => {}); }
       else if (s.id === "s-pin") { pref.set("pin", on); syncPin(); }
       else if (s.id === "s-rail") { pref.set("rail", on); syncRail(); }
@@ -745,7 +746,6 @@ function renderSettings() {
       if (document.startViewTransition && !calm()) document.startViewTransition(apply); else apply();
       return;
     }
-    if (e.target.closest("#s-intro")) { localStorage.removeItem("sc.introSeen"); toast("Заставка покажется при следующем запуске"); }
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); }
   });
 }
@@ -1127,7 +1127,10 @@ async function boot() {
 
   await document.fonts.ready;
   const firstRun = !localStorage.getItem("sc.introSeen") || new URLSearchParams(location.search).has("intro");
-  if (firstRun) {
+  // full length the first time; on every later launch the same, a bit faster
+  // (not when starting hidden in the mini player, or with calm motion)
+  const showIntro = firstRun || (pref.intro && !startMini && !calm());
+  if (showIntro) {
     localStorage.setItem("sc.introSeen", "1");
     const onLogin = !me;
     await playIntro({
@@ -1135,6 +1138,7 @@ async function boot() {
       target: onLogin ? $("#login-wave") : $("#dock-wave"),
       targetWave: onLogin ? loginWave : dockWave,
       targetColor: onLogin ? waveColors().login : waveColors().base,
+      speed: firstRun ? 1 : 1.35,
     });
   } else {
     $("#intro").remove(); $("#intro-canvas").remove(); $(".intro-skip").remove();
