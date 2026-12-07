@@ -6,12 +6,18 @@ use api::{Sc, Stream};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
 
 /// The mini player is its own small transparent window ("mini"); the main
 /// window hides while it is shown and keeps playing the audio.
+/// Closing a window hides SoundClaude to the tray instead of quitting (setting).
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
 const MINI_W: f64 = 460.0;
 const MINI_H: f64 = 152.0;
 
@@ -196,10 +202,80 @@ fn set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     }
 }
 
-/// Quits SoundClaude (the mini player's close button: the main window is hidden then).
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
+}
+
+/// The mini player's close button: to the tray, or quit if that is turned off.
+#[tauri::command]
+fn mini_close(app: AppHandle) {
+    if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+        if let Some(w) = app.get_webview_window("mini") {
+            let _ = w.hide();
+        }
+    } else {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+fn set_close_to_tray(on: bool) {
+    CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
+}
+
+/// Tray tooltip: what is playing.
+#[tauri::command]
+fn set_tray_tooltip(app: AppHandle, text: String) {
+    if let Some(t) = app.tray_by_id("main") {
+        let _ = t.set_tooltip(Some(text.chars().take(120).collect::<String>()));
+    }
+}
+
+/// Brings the big window back from the tray (and puts the mini player away).
+fn restore_from_tray(app: &AppHandle) {
+    if let Some(mini) = app.get_webview_window("mini") {
+        if mini.is_visible().unwrap_or(false) {
+            let _ = mini.hide();
+            let _ = app.emit("mini-hidden", ());
+        }
+    }
+    let _ = show_main(app.clone());
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Открыть SoundClaude", true, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "mini", "Мини-плеер", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "Пауза / продолжить", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "Следующий трек", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[
+        &show, &mini,
+        &PredefinedMenuItem::separator(app)?,
+        &toggle, &next,
+        &PredefinedMenuItem::separator(app)?,
+        &quit,
+    ])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("SoundClaude")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id.as_ref() {
+            "show" => restore_from_tray(app),
+            "quit" => app.exit(0),
+            // the main window owns the player and the mini player's settings
+            other => { let _ = app.emit("tray", other.to_string()); }
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                restore_from_tray(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -211,6 +287,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Sc::new(dir));
+            build_tray(app)?;
             // The main window starts hidden so it never flashes before the UI
             // decides between it and the mini player; show it anyway if the UI
             // has not done so in a few seconds.
@@ -224,10 +301,14 @@ pub fn run() {
             });
             Ok(())
         })
-        // Closing the big window quits, even while the hidden mini window exists.
+        // Closing hides to the tray; with that off, closing the big window quits
+        // (even while the hidden mini window exists).
         .on_window_event(|w, ev| {
-            if let WindowEvent::CloseRequested { .. } = ev {
-                if w.label() == "main" {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = w.hide();
+                } else if w.label() == "main" {
                     w.app_handle().exit(0);
                 }
             }
@@ -248,7 +329,10 @@ pub fn run() {
             mini_hide,
             show_main,
             set_pinned,
-            quit
+            quit,
+            mini_close,
+            set_close_to_tray,
+            set_tray_tooltip
         ])
         .run(tauri::generate_context!())
         .expect("error while running SoundClaude");

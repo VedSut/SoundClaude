@@ -31,6 +31,7 @@ const pref = {
   get rail() { return localStorage.getItem("sc.rail") !== "0"; },
   get pin() { return localStorage.getItem("sc.pin") !== "0"; },
   get startMini() { return localStorage.getItem("sc.startMini") === "1"; },
+  get tray() { return localStorage.getItem("sc.tray") !== "0"; },
   set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
 };
 const calm = () => reduceMotion || pref.calm;
@@ -693,6 +694,7 @@ function renderSettings() {
       <section class="set-group">
         <h2>Запуск</h2>
         ${setRow("s-auto", "Запускать вместе с Windows", "SoundClaude откроется сам, когда вы войдёте в систему.", false)}
+        ${setRow("s-tray", "Сворачивать в трей при закрытии", "Крестик прячет SoundClaude к часам, музыка продолжает играть. Выйти можно из меню значка в трее.", pref.tray)}
         ${setRow("s-startmini", "Открывать мини-плеер", "При запуске сразу показывать маленький плеер в углу экрана вместо большого окна.", pref.startMini)}
       </section>
       <section class="set-group">
@@ -729,6 +731,7 @@ function renderSettings() {
         catch (err) { s.setAttribute("aria-checked", !on); toast("Не удалось изменить автозапуск: " + err); }
         s.disabled = false;
       } else if (s.id === "s-startmini") pref.set("startMini", on);
+      else if (s.id === "s-tray") { pref.set("tray", on); invoke("set_close_to_tray", { on }).catch(() => {}); }
       else if (s.id === "s-pin") { pref.set("pin", on); syncPin(); }
       else if (s.id === "s-rail") { pref.set("rail", on); syncRail(); }
       else if (s.id === "s-calm") { pref.set("calm", on); document.body.classList.toggle("calm", on); }
@@ -947,6 +950,20 @@ player.addEventListener("track", async (e) => {
 });
 
 if (TE) {
+  invoke("set_close_to_tray", { on: pref.tray }).catch(() => {});
+  // tray menu: the rest ("show", "quit") is handled in Rust
+  TE.listen("tray", ({ payload }) => {
+    if (payload === "mini") setMini(true);
+    else if (payload === "toggle") {
+      if (!player.current && state.hero) { const l = state.hero.list; player.playList(l, Math.max(0, l.findIndex((x) => tid(x) === tid(state.hero.track)))); }
+      else player.toggle();
+    }
+    else if (payload === "next") player.next();
+  });
+  player.addEventListener("track", (e) => {
+    const t = e.detail;
+    invoke("set_tray_tooltip", { text: t ? `${t.title} — ${t.user?.username || ""}` : "SoundClaude" }).catch(() => {});
+  });
   TE.listen("mini-ready", () => toMini.all());
   TE.listen("mini-shown", () => { state.mini = true; toMini.all(); });
   TE.listen("mini-hidden", () => { state.mini = false; });

@@ -66,4 +66,4 @@ html, body.mini-page { background: transparent; height: 100%; overflow: hidden; 
 .m-win .icon-btn:hover { color: var(--ink); }
 .m-win svg { width: 15px; height: 15px; }
 .m-win .pin-btn[aria-pressed="true"] { color: var(--signal); }
-.m-win [data-win-cmd="quit"]:hover { background: #E81123; color: #fff; }
+.m-win [data-win-cmd="close"]:hover { background: #E81123; color: #fff; }

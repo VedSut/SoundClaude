@@ -110,7 +110,7 @@ document.addEventListener("click", (e) => {
     syncPin();
     invoke("set_pinned", { pinned: on }).catch(() => {});
   } else if (w === "full") full();
-  else if (w === "quit") invoke("quit").catch(() => window.close());
+  else if (w === "close") invoke("mini_close").catch(() => window.close());
 });
 $(".m-art").addEventListener("dblclick", full);
 $(".m-art").addEventListener("click", (e) => { if (e.detail === 1 && card.classList.contains("empty")) full(); });
