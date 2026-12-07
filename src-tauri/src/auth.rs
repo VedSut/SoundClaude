@@ -1,86 +1,202 @@
-//! Sign-in through the user's own browser: OAuth 2.1 authorization code
-//! with PKCE and a one-shot loopback listener on 127.0.0.1.
+//! Sign-in without an embedded browser and without automation flags, so
+//! "Continue with Google" works exactly as on the website.
+//!
+//! The app reads the SoundCloud session (`oauth_token` cookie) straight from
+//! the user's real browser profile. If they are already signed in there,
+//! sign-in is instant. Otherwise it opens soundcloud.com in their normal
+//! browser and waits until they have signed in, then picks the session up.
+//!
+//! Firefox stores cookies in a plain SQLite file. Chromium browsers encrypt
+//! the value with AES-256-GCM under a DPAPI-protected key in "Local State".
 
-use crate::api::{Sc, TokenResponse, TOKEN_URL};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rand::{distributions::Alphanumeric, Rng};
-use sha2::{Digest, Sha256};
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use crate::api::{Sc, Session};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-pub const PORT: u16 = 8976;
-const AUTHORIZE_URL: &str = "https://secure.soundcloud.com/authorize";
+const SIGNIN_URL: &str = "https://soundcloud.com/signin";
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-pub fn redirect_uri() -> String {
-    format!("http://127.0.0.1:{PORT}/callback")
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Chromium,
+    Firefox,
 }
 
-fn random(len: usize) -> String {
-    rand::thread_rng()
-        .sample_iter(&Alphanumeric)
-        .take(len)
-        .map(char::from)
+#[derive(serde::Serialize, Clone)]
+pub struct Browser {
+    pub id: &'static str,
+    pub name: &'static str,
+    #[serde(skip)]
+    pub path: PathBuf,
+    #[serde(skip)]
+    pub kind: Kind,
+    #[serde(skip)]
+    /// Chromium "User Data" dir, or the Firefox base dir; where cookies live.
+    pub data: PathBuf,
+}
+
+fn env(k: &str) -> String {
+    std::env::var(k).unwrap_or_default()
+}
+
+/// Browsers installed on this PC that we can read a session from.
+pub fn browsers() -> Vec<Browser> {
+    let (pf, pf86, local, appdata) =
+        (env("ProgramFiles"), env("ProgramFiles(x86)"), env("LOCALAPPDATA"), env("APPDATA"));
+    let ff_base = PathBuf::from(&appdata).join("Mozilla").join("Firefox");
+    let defs: [(&str, &str, Kind, Vec<String>, PathBuf); 7] = [
+        ("chrome", "Chrome", Kind::Chromium,
+            vec![format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
+                 format!(r"{pf86}\Google\Chrome\Application\chrome.exe"),
+                 format!(r"{local}\Google\Chrome\Application\chrome.exe")],
+            PathBuf::from(format!(r"{local}\Google\Chrome\User Data"))),
+        ("firefox", "Firefox", Kind::Firefox,
+            vec![format!(r"{pf}\Mozilla Firefox\firefox.exe"),
+                 format!(r"{pf86}\Mozilla Firefox\firefox.exe")],
+            ff_base.clone()),
+        ("edge", "Edge", Kind::Chromium,
+            vec![format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
+                 format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")],
+            PathBuf::from(format!(r"{local}\Microsoft\Edge\User Data"))),
+        ("yandex", "Яндекс Браузер", Kind::Chromium,
+            vec![format!(r"{local}\Yandex\YandexBrowser\Application\browser.exe")],
+            PathBuf::from(format!(r"{local}\Yandex\YandexBrowser\User Data"))),
+        ("opera", "Opera", Kind::Chromium,
+            vec![format!(r"{local}\Programs\Opera\opera.exe")],
+            PathBuf::from(format!(r"{appdata}\Opera Software\Opera Stable"))),
+        ("operagx", "Opera GX", Kind::Chromium,
+            vec![format!(r"{local}\Programs\Opera GX\opera.exe")],
+            PathBuf::from(format!(r"{appdata}\Opera Software\Opera GX Stable"))),
+        ("brave", "Brave", Kind::Chromium,
+            vec![format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+                 format!(r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe")],
+            PathBuf::from(format!(r"{local}\BraveSoftware\Brave-Browser\User Data"))),
+    ];
+    defs.into_iter()
+        .filter_map(|(id, name, kind, paths, data)| {
+            paths
+                .into_iter()
+                .map(PathBuf::from)
+                .find(|p| p.is_file())
+                .map(|path| Browser { id, name, path, kind, data })
+        })
         .collect()
 }
 
-/// Opens the browser and waits for SoundCloud to redirect back.
-/// `open` is called with the authorize URL once the listener is ready.
-pub async fn login(sc: &Sc, open: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
-    let cfg = sc.config();
-    if cfg.client_id.trim().is_empty() || cfg.client_secret.trim().is_empty() {
-        return Err("no_keys".into());
-    }
-    let listener = TcpListener::bind(("127.0.0.1", PORT))
-        .await
-        .map_err(|_| "port_busy")?;
+/// Id of the Windows default browser, if it is one we know.
+pub fn default_browser() -> Option<&'static str> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice")
+        .ok()?;
+    let prog: String = key.get_value("ProgId").ok()?;
+    let p = prog.to_ascii_lowercase();
+    Some(if p.starts_with("chromehtml") {
+        "chrome"
+    } else if p.starts_with("firefox") {
+        "firefox"
+    } else if p.starts_with("msedgehtm") {
+        "edge"
+    } else if p.starts_with("yandex") {
+        "yandex"
+    } else if p.contains("opera gx") {
+        "operagx"
+    } else if p.starts_with("opera") {
+        "opera"
+    } else if p.starts_with("brave") {
+        "brave"
+    } else {
+        return None;
+    })
+}
 
-    let verifier = random(64);
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let state = random(32);
+pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
+    let list = browsers();
+    let wanted = browser
+        .filter(|s| !s.is_empty())
+        .or_else(|| default_browser().map(str::to_string));
+    let b = wanted
+        .and_then(|id| list.iter().find(|b| b.id == id).cloned())
+        .or_else(|| list.first().cloned())
+        .ok_or("no_browser")?;
 
-    let mut url = url::Url::parse(AUTHORIZE_URL).unwrap();
-    url.query_pairs_mut()
-        .append_pair("client_id", cfg.client_id.trim())
-        .append_pair("redirect_uri", &redirect_uri())
-        .append_pair("response_type", "code")
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256")
-        .append_pair("state", &state);
-
-    let (tx, rx) = oneshot::channel();
+    let (tx, mut rx) = oneshot::channel::<()>();
     *sc.cancel_login.lock().unwrap() = Some(tx);
-    open(url.as_str())?;
-
-    let code = tokio::select! {
-        r = wait_for_code(&listener, &state) => r,
-        _ = rx => Err("cancelled".to_string()),
-        _ = tokio::time::sleep(Duration::from_secs(300)) => Err("timeout".to_string()),
-    };
+    let result = run(sc, &b, &sc.dir, &mut rx).await;
     sc.cancel_login.lock().unwrap().take();
-    let code = code?;
+    let token = result?;
+    sc.set_session(Some(Session { oauth_token: token })).await
+}
 
-    let res = sc
-        .http
-        .post(TOKEN_URL)
-        .header("accept", "application/json; charset=utf-8")
-        .form(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", cfg.client_id.trim()),
-            ("client_secret", cfg.client_secret.trim()),
-            ("redirect_uri", redirect_uri().as_str()),
-            ("code_verifier", verifier.as_str()),
-            ("code", code.as_str()),
-        ])
-        .send()
-        .await
-        .map_err(|_| "network")?;
-    if !res.status().is_success() {
-        return Err("token_rejected".into());
+/// What a browser profile holds for soundcloud.com.
+enum Found {
+    Token(String),
+    Nothing,
+    /// The cookie is there but cannot be read: the file is locked, or it is
+    /// encrypted in a way only the browser itself can undo (Chrome app-bound).
+    Unreadable(&'static str),
+}
+
+async fn read_profile(b: &Browser, tmp_base: &Path) -> Found {
+    let (b, tmp) = (b.clone(), tmp_base.to_path_buf());
+    // file copies and SQLite: off the async runtime
+    tokio::task::spawn_blocking(move || match b.kind {
+        Kind::Firefox => firefox_token(&tmp).map_or(Found::Nothing, Found::Token),
+        Kind::Chromium => chromium_token(&b, &tmp),
+    })
+    .await
+    .unwrap_or(Found::Nothing)
+}
+
+async fn run(sc: &Sc, b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<()>) -> Result<String, String> {
+    // Already signed in there with a working session? Pick it up immediately.
+    let mut rejected: Option<String> = None;
+    match read_profile(b, tmp_base).await {
+        Found::Token(t) => {
+            if sc.token_works(&t).await? {
+                return Ok(t);
+            }
+            rejected = Some(t); // stale cookie: wait for a new one
+        }
+        Found::Unreadable(why) => return Err(why.into()),
+        Found::Nothing => {}
     }
-    let tr: TokenResponse = res.json().await.map_err(|_| "token_rejected")?;
-    sc.set_tokens(Some(tr.into_tokens(None))).await
+    // Open SoundCloud in their normal browser and wait for the session.
+    Command::new(&b.path)
+        .arg(SIGNIN_URL)
+        .spawn()
+        .map_err(|_| "browser_failed")?;
+
+    let started = Instant::now();
+    let mut unreadable = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        match read_profile(b, tmp_base).await {
+            Found::Token(t) if rejected.as_deref() != Some(t.as_str()) => {
+                if sc.token_works(&t).await.unwrap_or(true) {
+                    return Ok(t);
+                }
+                rejected = Some(t);
+            }
+            // a lock can be momentary; a cookie that stays unreadable will not change
+            Found::Unreadable(why) => {
+                unreadable += 1;
+                if unreadable >= 5 {
+                    return Err(why.into());
+                }
+            }
+            _ => unreadable = 0,
+        }
+        if cancelled(rx) {
+            return Err("cancelled".into());
+        }
+        if started.elapsed() > LOGIN_TIMEOUT {
+            return Err("timeout".into());
+        }
+    }
 }
 
 pub fn cancel(sc: &Sc) {
@@ -89,114 +205,213 @@ pub fn cancel(sc: &Sc) {
     }
 }
 
-async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> {
-    loop {
-        let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
-        let Some(target) = read_target(&mut sock).await else {
-            continue;
-        };
-        let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {
-            respond(&mut sock, 400, "").await;
-            continue;
-        };
-        if url.path() != "/callback" {
-            respond(&mut sock, 404, "").await;
-            continue;
-        }
-        let get = |k: &str| {
-            url.query_pairs()
-                .find(|(key, _)| key == k)
-                .map(|(_, v)| v.into_owned())
-        };
-        if get("state").as_deref() != Some(state) {
-            respond(&mut sock, 400, &page(false)).await;
-            return Err("state_mismatch".into());
-        }
-        if get("error").is_some() {
-            respond(&mut sock, 200, &page(false)).await;
-            return Err("denied".into());
-        }
-        if let Some(code) = get("code") {
-            respond(&mut sock, 200, &page(true)).await;
-            return Ok(code);
-        }
-        respond(&mut sock, 400, &page(false)).await;
-        return Err("denied".into());
-    }
+fn cancelled(rx: &mut oneshot::Receiver<()>) -> bool {
+    !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-async fn read_target(sock: &mut TcpStream) -> Option<String> {
-    let mut buf = vec![0u8; 8192];
-    let mut len = 0;
-    while len < buf.len() {
-        let n = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf[len..]))
-            .await
-            .ok()?
-            .ok()?;
-        if n == 0 {
-            break;
-        }
-        len += n;
-        if buf[..len].windows(2).any(|w| w == b"\r\n") {
-            break;
-        }
-    }
-    let text = String::from_utf8_lossy(&buf[..len]);
-    let line = text.lines().next()?;
-    let mut parts = line.split_whitespace();
-    if parts.next()? != "GET" {
+/// Copies a SQLite db (and its -wal) to a scratch dir so a running browser's
+/// lock does not block the read; returns the copy's path.
+fn copy_db(db: &Path, scratch: &Path) -> Option<PathBuf> {
+    if !db.exists() {
         return None;
     }
-    Some(parts.next()?.to_string())
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::create_dir_all(scratch).ok()?;
+    let copy = scratch.join("db.sqlite");
+    std::fs::copy(db, &copy).ok()?;
+    for ext in ["-wal", "-shm"] {
+        let side = db.with_file_name(format!("{}{ext}", db.file_name()?.to_string_lossy()));
+        if side.exists() {
+            let _ = std::fs::copy(&side, scratch.join(format!("db.sqlite{ext}")));
+        }
+    }
+    Some(copy)
 }
 
-async fn respond(sock: &mut TcpStream, status: u16, body: &str) {
-    let reason = match status {
-        200 => "OK",
-        404 => "Not Found",
-        _ => "Bad Request",
-    };
-    let msg = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = sock.write_all(msg.as_bytes()).await;
-    let _ = sock.shutdown().await;
-}
+// ------------------------------------------------------------------ Firefox
 
-fn page(ok: bool) -> String {
-    let (title, text) = if ok {
-        (
-            "Вы вошли",
-            "Эту вкладку можно закрыть. SoundClaude уже открыт на вашем компьютере.",
+fn firefox_token(tmp_base: &Path) -> Option<String> {
+    let profile = firefox_default_profile()?;
+    let copy = copy_db(&profile.join("cookies.sqlite"), &tmp_base.join("tmp-ff"))?;
+    let token = (|| {
+        let conn = rusqlite::Connection::open(&copy).ok()?;
+        conn.query_row(
+            "SELECT value FROM moz_cookies WHERE name='oauth_token' AND host LIKE '%soundcloud.com' AND value<>'' ORDER BY lastAccessed DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
         )
+        .ok()
+    })();
+    let _ = std::fs::remove_dir_all(tmp_base.join("tmp-ff"));
+    token.filter(|t| !t.is_empty())
+}
+
+/// The Firefox profile currently in use, from profiles.ini.
+fn firefox_default_profile() -> Option<PathBuf> {
+    let base = PathBuf::from(env("APPDATA")).join("Mozilla").join("Firefox");
+    let ini = std::fs::read_to_string(base.join("profiles.ini")).ok()?;
+
+    let mut section = String::new();
+    let mut install_default: Option<String> = None;
+    let mut profile_default: Option<String> = None;
+    let mut cur_path: Option<String> = None;
+    let mut cur_is_default = false;
+    let mut first_path: Option<String> = None;
+
+    let flush = |section: &str, cur_path: &Option<String>, is_default: bool,
+                 profile_default: &mut Option<String>| {
+        if section.starts_with("Profile") {
+            if let Some(p) = cur_path {
+                if is_default && profile_default.is_none() {
+                    *profile_default = Some(p.clone());
+                }
+            }
+        }
+    };
+
+    for line in ini.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            flush(&section, &cur_path, cur_is_default, &mut profile_default);
+            section = line.trim_matches(['[', ']']).to_string();
+            cur_path = None;
+            cur_is_default = false;
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        match (section.starts_with("Install"), section.starts_with("Profile"), k) {
+            (true, _, "Default") => install_default = Some(v.to_string()),
+            (_, true, "Path") => {
+                cur_path = Some(v.to_string());
+                if first_path.is_none() {
+                    first_path = Some(v.to_string());
+                }
+            }
+            (_, true, "Default") => cur_is_default = v == "1",
+            _ => {}
+        }
+    }
+    flush(&section, &cur_path, cur_is_default, &mut profile_default);
+
+    for candidate in [install_default, profile_default, first_path].into_iter().flatten() {
+        let dir = base.join(candidate.replace('/', "\\"));
+        if dir.join("cookies.sqlite").exists() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+// ------------------------------------------------------------------ Chromium
+
+fn chromium_token(b: &Browser, tmp_base: &Path) -> Found {
+    // Local State holds the AES key (DPAPI-wrapped). For Opera it sits in the
+    // profile root; for others in the User Data root.
+    let Some(key) = chromium_key(&b.data).or_else(|| b.data.parent().and_then(chromium_key)) else {
+        return Found::Nothing;
+    };
+    let mut result = Found::Nothing;
+    // The cookie db is under the default profile, or the data dir itself (Opera).
+    for root in [b.data.join("Default"), b.data.clone(), b.data.join("Profile 1")] {
+        let db = {
+            let net = root.join("Network").join("Cookies");
+            if net.exists() { net } else { root.join("Cookies") }
+        };
+        if !db.exists() {
+            continue;
+        }
+        let scratch = tmp_base.join("tmp-cr");
+        let Some(copy) = copy_db(&db, &scratch) else {
+            result = Found::Unreadable("cookies_locked");
+            continue;
+        };
+        let row: Option<(Vec<u8>, i64)> = (|| {
+            let conn = rusqlite::Connection::open(&copy).ok()?;
+            // DB version 24+ (Chrome/Edge 130+) puts SHA-256(host) before the value.
+            let version: i64 = conn
+                .query_row("SELECT value FROM meta WHERE key='version'", [], |r| r.get::<_, String>(0))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let blob = conn
+                .query_row(
+                    "SELECT encrypted_value FROM cookies WHERE name='oauth_token' AND host_key LIKE '%soundcloud.com' ORDER BY expires_utc DESC LIMIT 1",
+                    [],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .ok()?;
+            Some((blob, version))
+        })();
+        let _ = std::fs::remove_dir_all(&scratch);
+        let Some((blob, version)) = row else { continue };
+        if blob.is_empty() {
+            continue;
+        }
+        match decrypt_cookie(&blob, &key, version >= 24) {
+            Some(t) if !t.is_empty() => return Found::Token(t),
+            _ => result = Found::Unreadable("cookie_unreadable"),
+        }
+    }
+    result
+}
+
+fn chromium_key(user_data: &Path) -> Option<Vec<u8>> {
+    let text = std::fs::read_to_string(user_data.join("Local State")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let b64 = v.pointer("/os_crypt/encrypted_key")?.as_str()?;
+    let mut raw = STANDARD.decode(b64).ok()?;
+    if raw.len() < 5 || &raw[..5] != b"DPAPI" {
+        return None;
+    }
+    dpapi_unprotect(&raw.split_off(5))
+}
+
+fn decrypt_cookie(value: &[u8], key: &[u8], hashed_host: bool) -> Option<String> {
+    use aes_gcm::aead::Aead;
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+    if value.len() > 3 && (&value[..3] == b"v10" || &value[..3] == b"v11") {
+        if value.len() < 3 + 12 + 16 {
+            return None;
+        }
+        let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+        let nonce = Nonce::from_slice(&value[3..15]);
+        let mut plain = cipher.decrypt(nonce, &value[15..]).ok()?;
+        if hashed_host {
+            if plain.len() < 32 {
+                return None;
+            }
+            plain.drain(..32);
+        }
+        String::from_utf8(plain).ok()
+    } else if value.len() > 3 && &value[..3] == b"v20" {
+        // App-bound: only the browser's own elevated service holds this key.
+        None
     } else {
-        (
-            "Вход не завершён",
-            "Вернитесь в приложение и нажмите «Войти через браузер» ещё раз.",
-        )
+        // Legacy: the value is DPAPI-protected directly.
+        let out = dpapi_unprotect(value)?;
+        String::from_utf8(out).ok()
+    }
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    let mut input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let ok = unsafe {
+        CryptUnprotectData(&mut input, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0, &mut output)
     };
-    let bars: String = [14, 26, 40, 22, 52, 34, 18, 44, 28, 12]
-        .iter()
-        .enumerate()
-        .map(|(i, h)| {
-            format!(
-                "<i style=\"height:{h}px;animation-delay:{}ms\"></i>",
-                i * 70
-            )
-        })
-        .collect();
-    format!(
-        r#"<!doctype html><html lang="ru"><meta charset="utf-8"><title>{title}</title>
-<style>
-html,body{{margin:0;height:100%;background:#E6E8EB;color:#000;font:16px/1.5 "Segoe UI",system-ui,sans-serif}}
-main{{height:100%;display:grid;place-content:center;justify-items:start;padding:0 12vw}}
-.w{{display:flex;gap:5px;align-items:center;height:60px;margin-bottom:28px}}
-.w i{{width:5px;border-radius:3px;background:{color};transform-origin:center;animation:r .9s cubic-bezier(.2,1.4,.4,1) both}}
-@keyframes r{{from{{transform:scaleY(.05)}}}}
-h1{{font-size:44px;line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;font-weight:700}}
-p{{margin:0;color:#4A4F57;max-width:34em}}
-</style><main><div class="w">{bars}</div><h1>{title}</h1><p>{text}</p></main></html>"#,
-        color = if ok { "#FF5500" } else { "#8A9099" }
-    )
+    if ok == 0 || output.pbData.is_null() {
+        return None;
+    }
+    let out = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    unsafe { LocalFree(output.pbData as _) };
+    Some(out)
+}
+
+#[cfg(not(windows))]
+fn dpapi_unprotect(_data: &[u8]) -> Option<Vec<u8>> {
+    None
 }

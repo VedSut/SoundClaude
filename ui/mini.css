@@ -1,0 +1,69 @@
+/* Mini player: a floating card in a transparent window. */
+html, body.mini-page { background: transparent; height: 100%; overflow: hidden; }
+:root[data-theme] { background: transparent; }
+
+.card {
+  position: fixed; inset: 10px;
+  display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px;
+  padding: 10px; border-radius: 22px;
+  background: color-mix(in oklab, var(--ambient) 20%, var(--raised));
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45), 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent);
+  transition: background-color .9s var(--ease-out);
+  animation: card-in .45s var(--ease-out) both;
+}
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+
+/* artwork: also the way back to the big window */
+.m-art {
+  position: relative; width: 112px; height: 112px; border-radius: 15px; overflow: hidden;
+  background: var(--canvas); display: grid; place-items: center;
+  box-shadow: 0 12px 22px -14px rgba(0, 0, 0, .7);
+}
+.m-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.m-art img.swap { animation: m-art-in .6s var(--spring); }
+@keyframes m-art-in { from { transform: scale(.82) rotate(-3deg); opacity: .2; } }
+.m-art-mark { width: 40px; height: 40px; fill: var(--signal); }
+.card:not(.empty) .m-art-mark, .card.resume .m-art-mark { display: none; }
+.card.empty:not(.resume) .m-art img { display: none; }
+.card.resume .m-art img { opacity: .75; }
+.m-vol {
+  position: absolute; left: 50%; bottom: 8px; translate: -50% 6px;
+  padding: 3px 9px; border-radius: 999px; background: var(--ink); color: var(--on-ink);
+  font: 600 12px/1.3 var(--ui); font-variant-numeric: tabular-nums;
+  opacity: 0; transition: opacity .2s, translate .35s var(--spring); pointer-events: none;
+}
+.m-vol.show { opacity: 1; translate: -50% 0; }
+
+.m-right { min-width: 0; display: grid; grid-template-rows: auto 1fr auto; padding-top: 2px; }
+.m-meta { min-width: 0; padding-right: 92px; line-height: 1.25; }
+.m-title-clip { overflow: hidden; white-space: nowrap; }
+.m-title { display: inline-block; font: 600 15px/1.3 var(--display); letter-spacing: -.02em; color: var(--ink); }
+/* long titles drift to show their end, then come back */
+.m-title-clip.long .m-title { animation: drift var(--drift-t, 8s) var(--ease-io) 1.2s infinite alternate; }
+@keyframes drift { 0%, 15% { transform: none; } 85%, 100% { transform: translateX(var(--drift)); } }
+.m-artist { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-meta.swap { animation: swap .5s var(--ease-out); }
+
+.m-row { display: flex; align-items: center; gap: 2px; margin-left: -7px; }
+.m-row .icon-btn { width: 34px; height: 34px; }
+.m-row .icon-btn svg { width: 18px; height: 18px; }
+.m-row .play-btn { width: 40px; height: 40px; margin: 0 2px; }
+.m-row .play-btn svg { width: 18px; height: 18px; }
+.m-time { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.m-cur { color: var(--ink); }
+.card.empty .m-row button:not(.play-btn) { opacity: .35; pointer-events: none; }
+.card.empty:not(.resume) .m-row .play-btn { opacity: .35; pointer-events: none; }
+
+.m-wave { width: 100%; height: 26px; display: block; cursor: pointer; touch-action: none; }
+
+/* window buttons show up when the pointer is over the card */
+.m-win {
+  position: absolute; top: 6px; right: 6px; display: flex; gap: 0;
+  opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .35s var(--spring);
+}
+.card:hover .m-win, .m-win:focus-within { opacity: 1; transform: none; }
+.m-win .icon-btn { width: 30px; height: 30px; color: var(--muted); }
+.m-win .icon-btn:hover { color: var(--ink); }
+.m-win svg { width: 15px; height: 15px; }
+.m-win .pin-btn[aria-pressed="true"] { color: var(--signal); }
+.m-win [data-win-cmd="close"]:hover { background: #E81123; color: #fff; }

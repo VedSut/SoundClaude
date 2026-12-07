@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>SoundClaude</title>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="mini.css">
+  <script type="module" src="js/mini.js"></script>
+</head>
+<body class="mini-page">
+  <!-- The window is transparent; this card is the whole mini player. -->
+  <main class="card empty" data-tauri-drag-region>
+    <button class="m-art" type="button" aria-label="Открыть большое окно" title="Двойной щелчок: большое окно">
+      <img alt="">
+      <svg class="m-art-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="2.4" height="4" rx="1.2"/><rect x="7" y="7" width="2.4" height="10" rx="1.2"/><rect x="11" y="3.5" width="2.4" height="17" rx="1.2"/><rect x="15" y="6" width="2.4" height="12" rx="1.2"/><rect x="19" y="9" width="2.4" height="6" rx="1.2"/></svg>
+      <span class="m-vol" aria-hidden="true"></span>
+    </button>
+
+    <div class="m-right" data-tauri-drag-region>
+      <div class="m-meta" data-tauri-drag-region>
+        <div class="m-title-clip" data-tauri-drag-region><span class="m-title" data-tauri-drag-region>Ничего не играет</span></div>
+        <span class="m-artist" data-tauri-drag-region>Выберите трек в SoundClaude</span>
+      </div>
+
+      <div class="m-row" data-tauri-drag-region>
+        <button type="button" class="icon-btn" data-cmd="prev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M18 6 9.5 12 18 18Z" class="fill"/></svg></button>
+        <button type="button" class="play-btn" data-cmd="toggle" aria-label="Слушать"><svg viewBox="0 0 24 24"><path class="pp"/></svg></button>
+        <button type="button" class="icon-btn" data-cmd="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
+        <button type="button" class="icon-btn like-btn" data-cmd="like" aria-label="Нравится" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg></button>
+        <span class="m-time" data-tauri-drag-region><span class="m-cur">0:00</span> / <span class="m-dur">0:00</span></span>
+      </div>
+
+      <canvas class="m-wave"></canvas>
+    </div>
+
+    <div class="m-win" role="group" aria-label="Окно">
+      <button type="button" class="icon-btn pin-btn" data-win-cmd="pin" aria-label="Поверх всех окон" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+      <button type="button" class="icon-btn" data-win-cmd="full" aria-label="Большое окно"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
+      <button type="button" class="icon-btn" data-win-cmd="close" aria-label="Свернуть в трей"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+    </div>
+  </main>
+</body>
+</html>

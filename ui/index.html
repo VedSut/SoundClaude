@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SoundClaude</title>
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/hls.light.min.js" defer></script>
   <script type="module" src="js/app.js"></script>
@@ -41,37 +42,25 @@
         <canvas id="login-wave" data-intro-target></canvas>
       </div>
       <div class="login-body">
-        <h1 class="login-title">Ваш SoundCloud в&nbsp;отдельном окне</h1>
+        <h1 class="login-title">Весь SoundCloud в&nbsp;отдельном окне</h1>
         <div class="login-side">
-          <p class="login-lead">Вход проходит в браузере, которым вы пользуетесь каждый день. Пароль приложение не видит.</p>
+          <p class="login-lead">Откроется окно вашего браузера со страницей SoundCloud. Войдите через Google, Apple или почту, как на сайте, — и окно закроется само.</p>
           <div class="login-actions">
             <button id="login-btn" class="btn btn-signal" type="button">
               <span class="btn-label">Войти через браузер</span>
             </button>
             <div class="login-wait" hidden>
               <span class="pulse" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-              <span>Подтвердите вход в открывшемся браузере</span>
+              <span>Войдите в открывшемся окне браузера</span>
               <button id="login-cancel" class="link" type="button">Отменить</button>
             </div>
           </div>
+          <div class="browser-pick" hidden>
+            <span class="browser-pick-label" id="bp-label">Браузер для входа</span>
+            <div class="chips" role="radiogroup" aria-labelledby="bp-label"></div>
+          </div>
+          <p class="login-note">Приложению не нужны ключи и регистрация. Оно читает только вашу сессию SoundCloud из этого окна.</p>
           <p class="login-error" role="alert" hidden></p>
-
-          <details class="keys" id="keys">
-            <summary>Ключи приложения SoundCloud</summary>
-            <ol class="keys-steps">
-              <li>Зарегистрируйте приложение на <button class="link" type="button" data-open="https://soundcloud.com/you/apps">soundcloud.com/you/apps</button>.</li>
-              <li>В поле адреса возврата укажите
-                <span class="copy-field"><code id="redirect-uri">http://127.0.0.1:8976/callback</code><button class="link" type="button" id="copy-redirect">Скопировать</button></span>
-              </li>
-              <li>Вставьте выданные ключи:</li>
-            </ol>
-            <form id="keys-form" class="keys-form" autocomplete="off">
-              <label><span>Client ID</span><input name="client_id" required spellcheck="false"></label>
-              <label><span>Client Secret</span><input name="client_secret" type="password" spellcheck="false" placeholder=""></label>
-              <button class="btn btn-ink" type="submit">Сохранить ключи</button>
-              <span class="keys-saved" hidden>Сохранено</span>
-            </form>
-          </details>
         </div>
       </div>
     </section>
@@ -83,43 +72,57 @@
       <a href="#/likes" data-route="likes"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>Лайки</a>
       <a href="#/playlists" data-route="playlists"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="M20 16.5V7l-2 .8"/></svg>Плейлисты</a>
       <a href="#/search" data-route="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>Поиск</a>
-      <div class="side-me">
+      <a href="#/settings" data-route="settings" class="side-settings"><svg viewBox="0 0 24 24"><path d="M5 7h8M17 7h2M5 17h2M11 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Настройки</a>
+      <a class="side-me" href="#/settings" aria-label="Аккаунт и настройки">
         <img class="me-avatar" alt="">
-        <div class="me-text">
-          <span class="me-name"></span>
-          <button id="logout" class="link" type="button">Выйти</button>
-        </div>
-      </div>
+        <span class="me-name"></span>
+      </a>
     </nav>
 
     <main id="view" hidden tabindex="-1"></main>
 
+    <!-- Right rail: what is playing and what comes next -->
+    <aside class="rail" hidden aria-label="Сейчас играет">
+      <div class="rail-now">
+        <img class="rail-art" alt="">
+        <div class="rail-title"></div>
+        <button class="rail-artist link" type="button"></button>
+      </div>
+      <h2 class="rail-head">Далее</h2>
+      <ol class="rail-queue"></ol>
+      <p class="rail-empty">Включите трек или плейлист, и здесь появится очередь.</p>
+    </aside>
+
     <footer class="dock" hidden>
-      <button class="dock-art" type="button" aria-label="Открыть плеер">
-        <img alt="">
-      </button>
-      <div class="dock-meta">
-        <span class="dock-title">Ничего не играет</span>
-        <span class="dock-artist">Выберите трек в ленте</span>
-      </div>
-      <div class="dock-controls">
-        <button type="button" class="icon-btn" data-act="prev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M18 6 9.5 12 18 18Z" class="fill"/></svg></button>
-        <button type="button" class="play-btn" data-act="toggle" aria-label="Слушать">
-          <svg viewBox="0 0 24 24"><path class="pp" d="M8 5.5v13l10.5-6.5z"/></svg>
-        </button>
-        <button type="button" class="icon-btn" data-act="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
-      </div>
       <div class="dock-wave">
-        <span class="time cur">0:00</span>
         <canvas id="dock-wave"></canvas>
+        <span class="time cur">0:00</span>
         <span class="time dur">0:00</span>
       </div>
-      <div class="dock-end">
-        <button type="button" class="icon-btn like-btn" data-act="like" aria-label="Нравится" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg></button>
-        <label class="volume">
-          <button type="button" class="icon-btn" data-act="mute" aria-label="Звук"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" class="fill"/><path class="vol-wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg></button>
-          <input type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость">
-        </label>
+      <div class="dock-row">
+        <div class="dock-left">
+          <button class="dock-art" type="button" aria-label="Открыть плеер на весь экран"><img alt=""></button>
+          <div class="dock-meta">
+            <span class="dock-title">Ничего не играет</span>
+            <span class="dock-artist">Выберите трек в ленте</span>
+          </div>
+          <button type="button" class="icon-btn like-btn" data-act="like" aria-label="Нравится" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg></button>
+        </div>
+        <div class="dock-controls">
+          <button type="button" class="icon-btn mode-btn" data-act="shuffle" aria-label="Перемешать" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7h3.5c2 0 3.2 1 4.2 2.6l1.6 2.8c1 1.6 2.2 2.6 4.2 2.6H20"/><path d="M4 15h3.5c1 0 1.8-.3 2.4-.8M14.1 8.8c.6-.5 1.4-.8 2.4-.8H20"/><path d="m17.5 5 2.5 3-2.5 3M17.5 12l2.5 3-2.5 3"/></svg></button>
+          <button type="button" class="icon-btn" data-act="prev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M7 5v14"/><path d="M18 6 9.5 12 18 18Z" class="fill"/></svg></button>
+          <button type="button" class="play-btn" data-act="toggle" aria-label="Слушать"><svg viewBox="0 0 24 24"><path class="pp" d="M8 5.5v13l10.5-6.5z"/></svg></button>
+          <button type="button" class="icon-btn" data-act="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
+          <button type="button" class="icon-btn mode-btn repeat-btn" data-act="repeat" aria-label="Повтор: выключен" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 11V9.5A2.5 2.5 0 0 1 7.5 7H19l-2.5-2.5M19 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5l2.5 2.5"/></svg><b class="repeat-one">1</b></button>
+        </div>
+        <div class="dock-end">
+          <button type="button" class="icon-btn rail-btn" data-act="rail" aria-label="Очередь" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 11h12M4 16h7"/><path d="m15 14 5 3-5 3Z" class="fill"/></svg></button>
+          <button type="button" class="icon-btn" data-act="mini" aria-label="Мини-плеер"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><rect x="11.5" y="11.5" width="7" height="5" rx="1.2" class="fill"/></svg></button>
+          <div class="volume">
+            <button type="button" class="icon-btn" data-act="mute" aria-label="Звук"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" class="fill"/><path class="vol-wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg></button>
+            <input type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость">
+          </div>
+        </div>
       </div>
     </footer>
 

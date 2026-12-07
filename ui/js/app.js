@@ -1,4 +1,4 @@
-import { invoke, appWindow, openExternal, page, get, trackOf, tid, pid, art, playable, fmtTime, fmtCount, plural, esc, explain } from "./api.js";
+import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, countWord, esc, explain } from "./api.js";
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
 import { playIntro } from "./intro.js";
@@ -10,6 +10,9 @@ const PLAY_D = "M8 5.5 L13.2 8.7 L13.2 15.3 L8 18.5 Z M13.2 8.7 L18.5 12 L18.5 1
 const PAUSE_D = "M7 5.5 L10.6 5.5 L10.6 18.5 L7 18.5 Z M13.4 5.5 L17 5.5 L17 18.5 L13.4 18.5 Z";
 const HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>';
 const PLAYS = '<svg viewBox="0 0 12 12"><path d="M3 1.8v8.4L10 6z"/></svg>';
+const PLAY_ICON = '<svg viewBox="0 0 24 24"><path class="fill" d="M8 5.5v13l10.5-6.5z"/></svg>';
+const SHUFFLE_ICON = '<svg viewBox="0 0 24 24"><path d="M4 7h3.5c2 0 3.2 1 4.2 2.6l1.6 2.8c1 1.6 2.2 2.6 4.2 2.6H20"/><path d="M4 15h3.5c1 0 1.8-.3 2.4-.8M14.1 8.8c.6-.5 1.4-.8 2.4-.8H20"/><path d="m17.5 5 2.5 3-2.5 3M17.5 12l2.5 3-2.5 3"/></svg>';
+const VERIFIED = '<svg class="verified" viewBox="0 0 24 24" aria-label="Подтверждённый аккаунт"><path d="M12 2.5 14.6 4.4l3.2-.1 1 3 2.6 1.9-1 3 1 3-2.6 1.9-1 3-3.2-.1L12 21.5l-2.6-1.9-3.2.1-1-3-2.6-1.9 1-3-1-3 2.6-1.9 1-3 3.2.1z"/><path d="m8.5 12 2.4 2.4 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const player = new Player();
 const state = {
@@ -18,13 +21,28 @@ const state = {
   lists: new Map(),   // list id -> tracks (for click-to-play)
   hero: null,         // track shown in the feed hero
   waves: new Map(),   // waveform_url -> peaks
+  colors: new Map(),  // artwork url -> flat rgb
+  mini: false,
 };
 
+// ---------------------------------------------------------------- settings
+const pref = {
+  get calm() { return localStorage.getItem("sc.calm") === "1"; },
+  get rail() { return localStorage.getItem("sc.rail") !== "0"; },
+  get pin() { return localStorage.getItem("sc.pin") !== "0"; },
+  get startMini() { return localStorage.getItem("sc.startMini") === "1"; },
+  get tray() { return localStorage.getItem("sc.tray") !== "0"; },
+  set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
+};
+const calm = () => reduceMotion || pref.calm;
+document.body.classList.toggle("calm", pref.calm);
+
 // ---------------------------------------------------------------- window chrome
-$$(".win button").forEach((b) => b.addEventListener("click", () => {
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-win]"); if (!b) return;
   const w = appWindow(); if (!w) return;
   ({ min: () => w.minimize(), max: () => w.toggleMaximize(), close: () => w.close() })[b.dataset.win]();
-}));
+});
 $(".titlebar").addEventListener("dblclick", (e) => {
   if (e.target.closest("button, input, label")) return;
   appWindow()?.toggleMaximize();
@@ -38,13 +56,44 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
 }
 
-// ---------------------------------------------------------------- waves
+// ---------------------------------------------------------------- cache
+// Pages render from cache at once; entries expire and are fetched again.
+const cache = new Map();
+function cached(key, fn, ttl = 120e3) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.t < ttl) return hit.p;
+  const p = fn();
+  cache.set(key, { t: Date.now(), p });
+  p.catch(() => { if (cache.get(key)?.p === p) cache.delete(key); });
+  return p;
+}
+const dropCache = (prefix) => { for (const k of [...cache.keys()]) if (k.startsWith(prefix)) cache.delete(k); };
+
+// ---------------------------------------------------------------- waves & colour
 const loginWave = new Wave($("#login-wave"), { bar: 5, gap: 4, minH: 4, interactive: true,
   colors: { base: "#2A2D33", played: "#FF5500", hover: "#FF9A66" } });
-const dockWave = new Wave($("#dock-wave"), { bar: 2.5, gap: 1.6, interactive: true, onSeek: (p) => player.seek(p) });
+const dockWave = new Wave($("#dock-wave"), { bar: 2.5, gap: 1.6, minH: 2, interactive: true, onSeek: (p) => player.seek(p) });
 const stageWave = new Wave($("#stage-wave"), { bar: 4, gap: 3, minH: 3, interactive: true, onSeek: (p) => player.seek(p),
   colors: { base: "rgba(0,0,0,.28)", played: "#FF5500", hover: "rgba(255,85,0,.45)" } });
+const playerWaves = [dockWave, stageWave];
 let heroWave = null;
+
+// Canvas waves can't read CSS, so they take their colours from the theme here.
+function waveColors() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (n) => css.getPropertyValue(n).trim();
+  return { base: v("--wave"), shade: v("--shade"), login: v("--login-wave") };
+}
+function applyWaveTheme() {
+  const c = waveColors();
+  loginWave.colors.base = c.login;
+  dockWave.colors.base = c.base;
+  stageWave.colors.base = c.shade;
+  if (heroWave) heroWave.colors.base = c.base;
+  [loginWave, ...playerWaves, heroWave].forEach((w) => w?.draw());
+}
+document.addEventListener("themechange", applyWaveTheme);
+applyWaveTheme();
 
 async function peaksFor(t) {
   const url = t?.waveform_url;
@@ -57,9 +106,40 @@ async function peaksFor(t) {
   } catch { return null; }
 }
 
+/** Average colour of an artwork, favouring saturated pixels. Flat, never a gradient. */
+function colorOf(src) {
+  if (!src) return Promise.resolve(null);
+  if (state.colors.has(src)) return state.colors.get(src);
+  const p = new Promise((res) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = c.height = 16;
+        const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, 16, 16);
+        const d = g.getImageData(0, 0, 16, 16).data;
+        let r = 0, gg = 0, b = 0, w = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+          const weight = 1 + (mx - mn) / 32;
+          r += d[i] * weight; gg += d[i + 1] * weight; b += d[i + 2] * weight; w += weight;
+        }
+        res(`rgb(${Math.round(r / w)},${Math.round(gg / w)},${Math.round(b / w)})`);
+      } catch { res(null); }
+    };
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+  state.colors.set(src, p);
+  return p;
+}
+
 // ---------------------------------------------------------------- views / routing
 const view = $("#view");
-const routes = { feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist, search: renderSearch };
+const routes = {
+  feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist,
+  search: renderSearch, user: renderUser, settings: renderSettings,
+};
 let routeToken = 0;
 
 function parseRoute() {
@@ -69,53 +149,69 @@ function parseRoute() {
   return { name: routes[name] ? name : "feed", arg: decodeURIComponent(rest.join("/")), q: new URLSearchParams(qs || "") };
 }
 
+// The route renders its skeleton synchronously; data arrives afterwards. The
+// view transition never waits for the network, so switching is immediate.
 function navigate(first = false) {
   const r = parseRoute();
   const token = ++routeToken;
-  const run = () => { view.scrollTop = 0; return routes[r.name](r, token); };
-  setActive(r.name === "playlist" ? "playlists" : r.name);
-  $(".search").hidden = false;
-  if (!first && document.startViewTransition && !reduceMotion) document.startViewTransition(run);
+  setActive({ playlist: "playlists", user: "" }[r.name] ?? r.name);
+  const run = () => { view.scrollTop = 0; routes[r.name](r, token); };
+  if (!first && document.startViewTransition && !calm()) document.startViewTransition(run);
   else run();
 }
 addEventListener("hashchange", () => { if (state.me) navigate(); });
 
 function setActive(name) {
-  const links = $$(".side a");
   let active = null;
-  links.forEach((a) => { const on = a.dataset.route === name; a.classList.toggle("active", on); if (on) active = a; });
+  $$(".side a[data-route]").forEach((a) => { const on = a.dataset.route === name; a.classList.toggle("active", on); if (on) active = a; });
   const ind = $(".side-indicator");
   if (active) { ind.style.opacity = 1; ind.style.transform = `translateY(${active.offsetTop}px)`; }
   else ind.style.opacity = 0;
 }
 
+/** A headline whose letters rise into place, the same move as the intro word. */
+function title(text, tag = "h1", cls = "page-title") {
+  let i = 0;
+  const html = String(text ?? "").split(/(\s+)/).map((w) => /^\s*$/.test(w) ? w
+    : `<span class="w">${[...w].map((c) => `<span class="ch" style="--i:${Math.min(i++, 36)}">${esc(c)}</span>`).join("")}</span>`).join("");
+  return `<${tag} class="${cls}" aria-label="${esc(text)}">${html}</${tag}>`;
+}
+
 function skeleton(n = 8) { return `<ul class="skeleton">${"<li></li>".repeat(n)}</ul>`; }
 
-function emptyState(title, text, action) {
-  return `<div class="empty"><h3>${esc(title)}</h3><p>${esc(text)}</p>${action || ""}</div>`;
+function emptyState(head, text, action) {
+  return `<div class="empty"><h3>${esc(head)}</h3><p>${esc(text)}</p>${action || ""}</div>`;
 }
 
 function failState(err, retry = true) {
   if (err === "not_logged_in" || err === "session_expired" || err === "http_401") { signedOut(explain(err)); return ""; }
   return emptyState("Не удалось загрузить", explain(err), retry ? '<button class="btn btn-ink" data-retry>Повторить</button>' : "");
 }
-view.addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) navigate(); });
+view.addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) { cache.clear(); navigate(); } });
 
 function greeting() {
   const h = new Date().getHours();
   return h < 5 ? "Доброй ночи" : h < 12 ? "Доброе утро" : h < 18 ? "Добрый день" : h < 23 ? "Добрый вечер" : "Доброй ночи";
 }
 const firstName = (me) => (me?.first_name || me?.full_name?.split(" ")[0] || me?.username || "").trim();
+const tracksWord = (n) => `${n} ${plural(n, ["трек", "трека", "треков"])}`;
+
+function fmtLong(sec) {
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? `${h} ч ${m} мин` : `${Math.max(1, m)} мин`;
+}
 
 // Track rows ---------------------------------------------------------------
 let listSeq = 0;
-function trackRows(tracks, listId) {
-  return tracks.map((t, i) => {
+function trackRows(tracks, listId, offset = 0) {
+  return tracks.map((t, k) => {
+    const i = k + offset;
     const liked = state.liked.has(tid(t)) || t.user_favorite;
     const cur = player.current && tid(player.current) === tid(t);
+    const u = t.user;
     return `<li class="track${cur ? " playing" : ""}${playable(t) ? "" : " unplayable"}" data-list="${listId}" data-i="${i}" data-id="${esc(tid(t))}">
       <div class="t-art">${art(t, "t67x67") ? `<img loading="lazy" src="${esc(art(t, "t67x67"))}" alt="">` : ""}<span class="eq"><i></i><i></i><i></i></span></div>
-      <div class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-artist">${esc(t.user?.username)}</span></div>
+      <div class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-artist">${u ? `<span class="who" data-user="${esc(u.id)}">${esc(u.username)}</span>` : ""}</span></div>
       <span class="t-plays">${t.playback_count != null ? PLAYS + fmtCount(t.playback_count) : ""}</span>
       <span class="t-dur">${fmtTime((t.duration || 0) / 1000)}</span>
       <button class="icon-btn like-btn t-like" type="button" aria-label="Нравится" aria-pressed="${liked}">${HEART}</button>
@@ -130,6 +226,8 @@ function registerList(tracks) {
 }
 
 view.addEventListener("click", (e) => {
+  const who = e.target.closest(".who");
+  if (who) { location.hash = `#/user/${who.dataset.user}`; return; }
   const row = e.target.closest(".track");
   if (!row) return;
   const tracks = state.lists.get(row.dataset.list);
@@ -140,8 +238,8 @@ view.addEventListener("click", (e) => {
   player.playList(tracks, +row.dataset.i);
 });
 
-/** A paginated track list with infinite scroll. */
-async function mountTrackList(container, first, token) {
+/** A paginated track list with infinite scroll. Returns the (growing) track array. */
+function mountTrackList(container, first, token) {
   const tracks = first.items.map(trackOf).filter(Boolean);
   const id = registerList(tracks);
   container.innerHTML = `<ul class="tracks">${trackRows(tracks, id)}</ul><div class="sentinel"></div>`;
@@ -155,9 +253,9 @@ async function mountTrackList(container, first, token) {
       const more = p.items.map(trackOf).filter(Boolean);
       const start = tracks.length;
       tracks.push(...more);
-      ul.insertAdjacentHTML("beforeend", trackRows(more, id).replace(/data-i="(\d+)"/g, (_, i) => `data-i="${start + +i}"`));
+      player.extend(tracks, more);
+      ul.insertAdjacentHTML("beforeend", trackRows(more, id, start));
       next = p.next;
-      if (player.queue === tracks || (player.queue.length && player.queue[0] === tracks[0])) player.queue = tracks.slice();
     } catch { next = null; }
     busy = false;
     if (!next) io.disconnect();
@@ -166,38 +264,164 @@ async function mountTrackList(container, first, token) {
   return tracks;
 }
 
+// Cards ----------------------------------------------------------------------
+const SELECTION_TITLES = {
+  "personalized-tracks": "Похоже на то, что вам нравится",
+  "recently-played": "Возвращайтесь к этому",
+  "your-moods": "Миксы для вас",
+  "personalized-albums": "Альбомы для вас",
+  "artist-stations": "Станции исполнителей",
+  "made-for-you": "Сделано для вас",
+  "personalised-curated-global": "Подборки SoundCloud",
+  "your-playback": "Ваш год в SoundCloud",
+  "trending-by-genre-playlists": "В тренде по жанрам",
+  "buzzing": "Исполнители на подъёме",
+};
+const selectionKey = (sel) => String(sel.id || "").split(":")[2] || "";
+const selectionTitle = (sel) => SELECTION_TITLES[selectionKey(sel)] || sel.title || "";
+
+function plSub(pl) {
+  if (pl.kind === "system-playlist") {
+    if (/^Related tracks:/i.test(pl.title || "")) return "Похожие треки";
+    return pl.short_description || pl.description || "";
+  }
+  const n = pl.track_count ?? pl.tracks?.length;
+  return [pl.user?.username, n != null ? tracksWord(n) : ""].filter(Boolean).join(", ");
+}
+const plTitle = (pl) => (pl.title || "").replace(/^Related tracks:\s*/i, "") || pl.short_title || "";
+
+function plCards(list) {
+  return list.map((pl) => `
+    <a class="pl" href="#/playlist/${encodeURIComponent(pid(pl))}">
+      <span class="pl-cover">
+        <img class="pl-art" loading="lazy" src="${esc(art(pl, "t300x300"))}" alt="">
+        <button class="pl-go" type="button" data-pl="${esc(pid(pl))}" aria-label="Слушать «${esc(plTitle(pl))}»">${PLAY_ICON}</button>
+      </span>
+      <span class="pl-title">${esc(plTitle(pl))}</span>
+      <span class="pl-sub">${esc(plSub(pl))}</span>
+    </a>`).join("");
+}
+
+function userCards(list) {
+  return list.map((u) => `
+    <a class="pl round" href="#/user/${esc(u.id)}">
+      <span class="pl-cover"><img class="pl-art" loading="lazy" src="${esc((u.avatar_url || "").replace("-large", "-t300x300"))}" alt=""></span>
+      <span class="pl-title">${esc(u.username)}</span>
+      <span class="pl-sub">${u.followers_count != null ? countWord(u.followers_count, ["подписчик", "подписчика", "подписчиков"]) : ""}</span>
+    </a>`).join("");
+}
+
+/** Playlist (or system playlist) with its tracks filled in. */
+function loadPlaylist(id) {
+  return cached("pl:" + id, async () => {
+    const system = id.startsWith("soundcloud:system-playlists:");
+    const pl = await get(system ? `/system-playlists/${id}` : `/playlists/${id}`);
+    const tracks = await hydrate((pl.tracks || []).filter((t) => t && t.id != null));
+    return { pl, tracks, system };
+  }, 300e3);
+}
+
+/** Playlist entries arrive as stubs (often just an id); fetch full tracks in order. */
+async function hydrate(stubs) {
+  const full = new Map();
+  stubs.filter((t) => t.title).forEach((t) => full.set(t.id, t));
+  const missing = stubs.filter((t) => !t.title).map((t) => t.id);
+  const batches = [];
+  for (let i = 0; i < missing.length; i += 50) batches.push(missing.slice(i, i + 50).join(","));
+  await Promise.all(batches.map(async (ids) => {
+    try {
+      const got = await get("/tracks", { ids });
+      (Array.isArray(got) ? got : got.collection || []).forEach((t) => t && full.set(t.id, t));
+    } catch { /* skip this batch */ }
+  }));
+  return stubs.map((t) => full.get(t.id)).filter(Boolean);
+}
+
+// Play a playlist straight from its cover
+view.addEventListener("click", async (e) => {
+  const go = e.target.closest(".pl-go");
+  if (!go) return;
+  e.preventDefault(); e.stopPropagation();
+  if (go.classList.contains("busy")) return;
+  go.classList.add("busy");
+  try {
+    const { tracks } = await loadPlaylist(go.dataset.pl);
+    const i = tracks.findIndex(playable);
+    if (i < 0) toast("В этом плейлисте нечего воспроизвести.");
+    else if (player.shuffle) player.playShuffled(tracks); else player.playList(tracks, i);
+  } catch (err) { toast(explain(err)); }
+  go.classList.remove("busy");
+}, true);
+
 // Feed ---------------------------------------------------------------------
+const mixed = () => cached("mixed", () => get("/mixed-selections", { limit: "10" }), 600e3);
+
+function shelves(sels) {
+  return sels
+    .map((sel) => {
+      const seen = new Set();   // SoundCloud sometimes repeats a card inside a selection
+      const items = (sel.items?.collection || []).map(playlistOf).filter((p) => {
+        const k = p && plTitle(p).toLowerCase();
+        return p && !seen.has(k) && seen.add(k);
+      });
+      return { title: selectionTitle(sel), items };
+    })
+    .filter((s) => s.title && s.items.length)
+    .map((s) => `<h2 class="section-title">${esc(s.title)}</h2><div class="shelf shelf-row">${plCards(s.items.slice(0, 14))}</div>`)
+    .join("");
+}
+
 async function renderFeed(r, token) {
   const name = firstName(state.me);
   view.innerHTML = `
-    <div class="page-head"><h1 class="page-title">${esc(greeting())}${name ? ", " + esc(name) : ""}</h1></div>
+    <div class="page-head">${title(greeting() + (name ? ", " + name : ""))}</div>
     <div id="hero-slot"></div>
-    <h2 class="section-title">Новое от тех, на кого вы подписаны</h2>
-    <div id="feed-list">${skeleton()}</div>`;
-  let first;
-  try {
-    first = await page("/me/feed/tracks", { linked_partitioning: "true", limit: "40" })
-      .catch(() => page("/me/activities/tracks", { linked_partitioning: "true", limit: "40" }));
-  } catch (e) {
-    if (token === routeToken) $("#feed-list").innerHTML = failState(e);
+    <div id="feed-recent"></div>
+    <div id="feed-shelves">${skeleton(4)}</div>
+    <div id="feed-stream"></div>`;
+  if (player.current) renderHero(player.current, player.queue, "Сейчас играет");
+  const [stream, recent, mix] = await Promise.allSettled([
+    cached("stream", () => page("/stream", { linked_partitioning: "1", limit: "40" }), 60e3),
+    cached("recent", () => page("/me/play-history/tracks", { linked_partitioning: "1", limit: "12" }), 30e3),
+    mixed(),
+  ]);
+  if (token !== routeToken) return;
+  if ([stream, recent, mix].every((x) => x.status === "rejected")) {
+    $("#feed-shelves").innerHTML = failState(stream.reason);
     return;
   }
-  if (token !== routeToken) return;
-  const tracks = first.items.map(trackOf).filter(Boolean);
-  if (!tracks.length) {
-    $("#feed-list").innerHTML = emptyState("Лента пока пустая", "Подпишитесь на исполнителей на SoundCloud, и их новые треки появятся здесь.",
-      '<button class="btn btn-ink" data-open="https://soundcloud.com/discover">Найти исполнителей</button>');
-  } else {
-    await mountTrackList($("#feed-list"), first, token);
+
+  const streamTracks = stream.status === "fulfilled" ? stream.value.items.map(trackOf).filter(Boolean) : [];
+  const seen = new Set();
+  const recentTracks = (recent.status === "fulfilled" ? recent.value.items.map(trackOf).filter(Boolean) : [])
+    .filter((t) => !seen.has(tid(t)) && seen.add(tid(t))).slice(0, 6);
+
+  if (recentTracks.length) {
+    const id = registerList(recentTracks);
+    $("#feed-recent").innerHTML = `<h2 class="section-title">Недавно слушали</h2><ul class="tracks">${trackRows(recentTracks, id)}</ul>`;
   }
-  renderHero(player.current || tracks[0], tracks);
+  $("#feed-shelves").innerHTML = mix.status === "fulfilled" ? shelves(mix.value?.collection || []) : "";
+
+  const box = $("#feed-stream");
+  if (streamTracks.length) {
+    box.innerHTML = `<h2 class="section-title">Новое от тех, на кого вы подписаны</h2><div id="feed-list"></div>`;
+    mountTrackList($("#feed-list"), stream.value, token);
+  } else if (stream.status === "fulfilled") {
+    box.innerHTML = emptyState("Здесь появятся новинки от ваших подписок", "Подпишитесь на исполнителей на SoundCloud, и их новые треки будут приходить сюда.",
+      '<button class="btn btn-ink" data-open="https://soundcloud.com/discover">Найти исполнителей</button>');
+  }
+  if (!player.current) {
+    const heroList = streamTracks.length ? streamTracks : recentTracks;
+    renderHero(heroList[0], heroList, streamTracks.length ? "Свежее в ленте" : "Продолжить слушать");
+  }
 }
 
-function renderHero(t, list) {
+function renderHero(t, list, kicker) {
   const slot = $("#hero-slot");
   if (!slot) return;
   if (!t) { slot.innerHTML = ""; heroWave = null; return; }
   state.hero = { track: t, list: list || [t] };
+  if (!player.current) toMini.np();
   slot.innerHTML = `
     <article class="hero">
       <img class="hero-art" src="${esc(art(t))}" alt="">
@@ -205,124 +429,326 @@ function renderHero(t, list) {
         <div class="hero-top">
           <button class="play-btn play-btn-xl hero-play" type="button" aria-label="Слушать"><svg viewBox="0 0 24 24"><path class="pp"/></svg></button>
           <div class="hero-text">
+            <div class="hero-kicker">${esc(kicker || "")}</div>
             <h2 class="hero-title">${esc(t.title)}</h2>
-            <div class="hero-artist">${esc(t.user?.username)}</div>
+            <div class="hero-artist">${t.user ? `<span class="who" data-user="${esc(t.user.id)}">${esc(t.user.username)}</span>` : ""}</div>
           </div>
         </div>
         <canvas class="hero-wave"></canvas>
       </div>
     </article>`;
+  const hero = $(".hero", slot);
+  colorOf(art(t, "t67x67")).then((c) => { if (c) hero.style.setProperty("--hero-tint", c); });
   const isCur = () => player.current && tid(player.current) === tid(t);
-  heroWave = new Wave($(".hero-wave", slot), { bar: 3, gap: 2.2, minH: 3, interactive: true,
-    onSeek: (p) => {
-      if (isCur()) player.seek(p);
-      else { const l = state.hero.list; const i = Math.max(0, l.findIndex((x) => tid(x) === tid(t))); player.playList(l, i, p); }
-    } });
+  const playHere = (p = null) => { const l = state.hero.list; const i = Math.max(0, l.findIndex((x) => tid(x) === tid(t))); player.playList(l, i, p); };
+  heroWave = new Wave($(".hero-wave", slot), { bar: 3, gap: 2.2, minH: 3, interactive: true, colors: { base: waveColors().base },
+    onSeek: (p) => { if (isCur()) player.seek(p); else playHere(p); } });
   heroWave.track = t;
   heroWave.setPeaks(new Array(60).fill(0.05), false);
   peaksFor(t).then((p) => { if (heroWave && heroWave.track === t && p) heroWave.setPeaks(p, true); });
   if (isCur()) heroWave.setProgress(player.progress);
-  $(".hero-play", slot).addEventListener("click", () => {
-    if (isCur()) player.toggle();
-    else { const l = state.hero.list; const i = Math.max(0, l.findIndex((x) => tid(x) === tid(t))); player.playList(l, i); }
-  });
+  $(".hero-play", slot).addEventListener("click", () => { if (isCur()) player.toggle(); else playHere(); });
   syncPlayButtons();
 }
 
+/** Header with artwork, title and play / shuffle; `getTracks` returns what to play. */
+function bigHead({ img, collage, kicker, name, sub, getTracks }) {
+  const cover = collage
+    ? `<div class="collage">${collage.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>`
+    : `<img src="${esc(img)}" alt="">`;
+  const html = `<div class="big-head pl-head">${cover}
+    <div>${kicker ? `<p class="pl-owner">${kicker}</p>` : ""}${title(name)}
+      ${sub ? `<p class="page-sub">${esc(sub)}</p>` : ""}
+      <div class="head-actions">
+        <button class="btn btn-signal btn-sm" type="button" data-head="play">${PLAY_ICON}Слушать</button>
+        <button class="btn btn-ghost" type="button" data-head="shuffle">${SHUFFLE_ICON}Перемешать</button>
+      </div></div></div>`;
+  return { html, bind(root) {
+    root.querySelector("[data-head=play]").addEventListener("click", () => {
+      const l = getTracks(); const i = l.findIndex(playable);
+      if (i >= 0) { player.setShuffle(false); player.playList(l, i); }
+    });
+    root.querySelector("[data-head=shuffle]").addEventListener("click", () => player.playShuffled(getTracks()));
+  } };
+}
+
 // Likes --------------------------------------------------------------------
+const likesFirst = () => cached("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
+
 async function renderLikes(r, token) {
-  const n = state.me?.public_favorites_count;
-  view.innerHTML = `
-    <div class="page-head"><div><h1 class="page-title">Лайки</h1>${n ? `<p class="page-sub">${n} ${plural(n, ["трек", "трека", "треков"])}</p>` : ""}</div></div>
-    <div id="likes-list">${skeleton()}</div>`;
+  view.innerHTML = `<div id="likes-head"><div class="page-head">${title("Лайки")}</div></div><div id="likes-list">${skeleton()}</div>`;
   try {
-    const first = await page("/me/likes/tracks", { linked_partitioning: "true", limit: "50" });
+    const first = await likesFirst();
     if (token !== routeToken) return;
     if (!first.items.length) {
       $("#likes-list").innerHTML = emptyState("Здесь будут треки, которые вам понравились", "Нажмите на сердце рядом с треком, и он сохранится в этом списке.");
       return;
     }
     first.items.forEach((t) => state.liked.add(tid(trackOf(t) || t)));
-    await mountTrackList($("#likes-list"), first, token);
+    let tracks = [];
+    const n = state.me?.likes_count ?? first.items.length;
+    const firstTracks = first.items.map(trackOf).filter(Boolean);
+    const head = bigHead({
+      collage: firstTracks.map((t) => art(t, "t300x300")).filter(Boolean),
+      name: "Лайки", sub: tracksWord(n), getTracks: () => tracks,
+    });
+    $("#likes-head").innerHTML = head.html; head.bind($("#likes-head"));
+    tracks = mountTrackList($("#likes-list"), first, token);
   } catch (e) { if (token === routeToken) $("#likes-list").innerHTML = failState(e); }
 }
 
 // Playlists ----------------------------------------------------------------
 async function renderPlaylists(r, token) {
-  view.innerHTML = `<div class="page-head"><h1 class="page-title">Плейлисты</h1></div><div id="pl-grid">${skeleton(4)}</div>`;
-  try {
-    const p = await page("/me/playlists", { linked_partitioning: "true", limit: "50", show_tracks: "false" });
-    if (token !== routeToken) return;
-    if (!p.items.length) {
-      $("#pl-grid").innerHTML = emptyState("Плейлистов пока нет", "Создайте плейлист на SoundCloud, и он появится здесь.");
-      return;
-    }
-    $("#pl-grid").innerHTML = `<div class="shelf">${p.items.map((pl) => `
-      <a class="pl" href="#/playlist/${encodeURIComponent(pid(pl))}">
-        <img class="pl-art" loading="lazy" src="${esc(art(pl, "t300x300"))}" alt="">
-        <span class="pl-title">${esc(pl.title)}</span>
-        <span class="pl-sub">${pl.track_count ?? 0} ${plural(pl.track_count ?? 0, ["трек", "трека", "треков"])}</span>
-      </a>`).join("")}</div>`;
-  } catch (e) { if (token === routeToken) $("#pl-grid").innerHTML = failState(e); }
+  view.innerHTML = `<div class="page-head">${title("Плейлисты")}</div><div id="pl-grid">${skeleton(4)}</div><div id="pl-mixes"></div>`;
+  const [own, lib, mix] = await Promise.allSettled([
+    cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
+    cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
+    mixed(),
+  ]);
+  if (token !== routeToken) return;
+  if (own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
+  const mine = own.status === "fulfilled" ? own.value.items.map(playlistOf).filter(Boolean) : [];
+  const mineIds = new Set(mine.map(pid));
+  const saved = (lib.status === "fulfilled" ? lib.value.items : []).map(playlistOf)
+    .filter((p) => p && !mineIds.has(pid(p)) && p.user?.id !== state.me.id);
+  $("#pl-grid").innerHTML = !mine.length && !saved.length
+    ? emptyState("Своих плейлистов пока нет", "Создайте плейлист или поставьте лайк чужому на SoundCloud, и он появится здесь. А пока послушайте миксы, которые SoundCloud собрал для вас.")
+    : (mine.length ? `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(mine)}</div>` : "") +
+      (saved.length ? `<h2 class="section-title${mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "");
+  if (mix.status === "fulfilled") {
+    const keep = ["your-moods", "made-for-you", "artist-stations", "personalized-albums"];
+    $("#pl-mixes").innerHTML = shelves((mix.value?.collection || []).filter((s) => keep.includes(selectionKey(s))));
+  }
 }
 
 async function renderPlaylist(r, token) {
   const id = r.arg;
-  view.innerHTML = `<a class="back" href="#/playlists"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Плейлисты</a>
-    <div id="pl-head" class="pl-head"></div><div id="pl-tracks">${skeleton()}</div>`;
+  const system = id.startsWith("soundcloud:system-playlists:");
+  view.innerHTML = `<a class="back" href="${system ? "#/feed" : "#/playlists"}"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>${system ? "Лента" : "Плейлисты"}</a>
+    <div id="pl-head"></div><div id="pl-tracks">${skeleton()}</div>`;
   try {
-    const pl = await get(`/playlists/${id}`, { show_tracks: "false" });
+    const { pl, tracks } = await loadPlaylist(id);
     if (token !== routeToken) return;
-    const count = pl.track_count ?? 0;
-    $("#pl-head").innerHTML = `<img src="${esc(art(pl))}" alt="">
-      <div><h1 class="page-title">${esc(pl.title)}</h1>
-      <p class="page-sub">${count} ${plural(count, ["трек", "трека", "треков"])}, ${fmtTime((pl.duration || 0) / 1000)}</p></div>`;
-    let first;
-    try { first = await page(`/playlists/${id}/tracks`, { linked_partitioning: "true", limit: "100" }); }
-    catch { const full = await get(`/playlists/${id}`); first = { items: full.tracks || [], next: null }; }
-    if (token !== routeToken) return;
-    if (!first.items.length) { $("#pl-tracks").innerHTML = emptyState("В плейлисте нет треков", "Добавьте треки в плейлист на SoundCloud."); return; }
-    await mountTrackList($("#pl-tracks"), first, token);
+    const count = pl.track_count ?? tracks.length;
+    const head = bigHead({
+      img: art(pl),
+      kicker: system ? esc(plSub(pl)) : pl.user ? `<span class="who" data-user="${esc(pl.user.id)}">${esc(pl.user.username)}</span>` : "",
+      name: plTitle(pl),
+      sub: tracksWord(count) + (pl.duration ? ", " + fmtLong(pl.duration / 1000) : ""),
+      getTracks: () => tracks,
+    });
+    $("#pl-head").innerHTML = head.html; head.bind($("#pl-head"));
+    if (!tracks.length) { $("#pl-tracks").innerHTML = emptyState("В плейлисте нет треков", "Добавьте треки в плейлист на SoundCloud."); return; }
+    $("#pl-tracks").innerHTML = `<ul class="tracks">${trackRows(tracks, registerList(tracks))}</ul>`;
   } catch (e) { if (token === routeToken) $("#pl-tracks").innerHTML = failState(e); }
 }
 
+// Artist -------------------------------------------------------------------
+async function renderUser(r, token) {
+  const id = r.arg;
+  view.innerHTML = `<div id="artist">${skeleton(3)}</div>`;
+  try {
+    const u = await cached("user:" + id, () => get(`/users/${id}`), 300e3);
+    if (token !== routeToken) return;
+    const banner = u.visuals?.visuals?.[0]?.visual_url;
+    const place = [u.city, u.country_code].filter(Boolean).join(", ");
+    let top = [];
+    $("#artist").innerHTML = `
+      <div class="artist-banner${banner ? "" : " none"}"${banner ? ` style="background-image:url('${esc(banner)}')"` : ""}></div>
+      <div class="artist-head">
+        <img src="${esc((u.avatar_url || "").replace("-large", "-t500x500"))}" alt="">
+        <div>${title(u.username)}</div>
+      </div>
+      <p class="stats">
+        ${u.followers_count != null ? `<span><b>${fmtCount(u.followers_count)}</b> ${countWord(u.followers_count, ["подписчик", "подписчика", "подписчиков"], false)}</span>` : ""}
+        ${u.track_count ? `<span><b>${fmtCount(u.track_count)}</b> ${countWord(u.track_count, ["трек", "трека", "треков"], false)}</span>` : ""}
+        ${place ? `<span>${esc(place)}</span>` : ""}
+      </p>
+      <div class="head-actions">
+        <button class="btn btn-signal btn-sm" type="button" data-artist="play">${PLAY_ICON}Слушать</button>
+        <button class="btn btn-ghost" type="button" data-artist="shuffle">${SHUFFLE_ICON}Перемешать</button>
+        <button class="btn btn-ghost" type="button" data-open="${esc(u.permalink_url)}">Открыть на SoundCloud</button>
+      </div>
+      <div id="a-top">${skeleton(5)}</div><div id="a-sets"></div><div id="a-all"></div>`;
+    if (u.verified) $(".artist-head .page-title").insertAdjacentHTML("beforeend", VERIFIED);
+    $("[data-artist=play]").addEventListener("click", () => { const i = top.findIndex(playable); if (i >= 0) { player.setShuffle(false); player.playList(top, i); } });
+    $("[data-artist=shuffle]").addEventListener("click", () => player.playShuffled(top));
+
+    const [tt, all, sets, albums] = await Promise.allSettled([
+      cached("top:" + id, () => page(`/users/${id}/toptracks`, { limit: "10", linked_partitioning: "1" })),
+      cached("tracks:" + id, () => page(`/users/${id}/tracks`, { limit: "30", linked_partitioning: "1" })),
+      cached("sets:" + id, () => page(`/users/${id}/playlists_without_albums`, { limit: "20", linked_partitioning: "1" })),
+      cached("albums:" + id, () => page(`/users/${id}/albums`, { limit: "20", linked_partitioning: "1" })),
+    ]);
+    if (token !== routeToken) return;
+    top = tt.status === "fulfilled" ? tt.value.items.map(trackOf).filter(Boolean) : [];
+    $("#a-top").innerHTML = top.length
+      ? `<h2 class="section-title">Популярное</h2><ul class="tracks">${trackRows(top, registerList(top))}</ul>`
+      : emptyState("Треков пока нет", "Этот исполнитель ещё ничего не выложил или скрыл треки.");
+    const al = albums.status === "fulfilled" ? albums.value.items.map(playlistOf).filter(Boolean) : [];
+    const st = sets.status === "fulfilled" ? sets.value.items.map(playlistOf).filter(Boolean) : [];
+    $("#a-sets").innerHTML =
+      (al.length ? `<h2 class="section-title">Альбомы</h2><div class="shelf shelf-row">${plCards(al)}</div>` : "") +
+      (st.length ? `<h2 class="section-title">Плейлисты</h2><div class="shelf shelf-row">${plCards(st)}</div>` : "");
+    if (all.status === "fulfilled" && all.value.items.length) {
+      $("#a-all").innerHTML = `<h2 class="section-title">Все треки</h2><div id="a-list"></div>`;
+      const allTracks = mountTrackList($("#a-list"), all.value, token);
+      if (!top.length) top = allTracks;
+    }
+  } catch (e) { if (token === routeToken) $("#artist").innerHTML = failState(e); }
+}
+
 // Search -------------------------------------------------------------------
+const GENRES = [
+  ["Хип-хоп", "hip hop", "#FF5500"], ["Электроника", "electronic", "#2F6BFF"], ["Метал", "metal", "#000000"],
+  ["Лоу-фай", "lofi", "#F2B705"], ["Фонк", "phonk", "#E0245E"], ["Хаус", "house", "#00A37A"],
+  ["Техно", "techno", "#5B6470"], ["Рок", "rock", "#C0392B"], ["Инди", "indie", "#14B8A6"],
+  ["Драм-н-бейс", "drum and bass", "#FF8A00"], ["Джаз", "jazz", "#1F4E79"], ["Эмбиент", "ambient", "#8FB8DE"],
+];
+const recentQueries = () => { try { return JSON.parse(localStorage.getItem("sc.recentQ") || "[]"); } catch { return []; } };
+function rememberQuery(q) {
+  const list = [q, ...recentQueries().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+  localStorage.setItem("sc.recentQ", JSON.stringify(list));
+}
+const searchHash = (q) => "#/search" + (q ? "?q=" + encodeURIComponent(q) : "");
+
 const searchInput = $("#search-input");
-async function renderSearch(r, token) {
+function renderSearch(r, token) {
   const q = r.q.get("q") || "";
   if (searchInput.value !== q && document.activeElement !== searchInput) searchInput.value = q;
-  view.innerHTML = `<div class="page-head"><h1 class="page-title">${q ? esc(q) : "Поиск"}</h1></div><div id="search-list"></div>`;
-  await runSearch(q, token);
+  view.innerHTML = `<div class="page-head" id="search-head">${title(q || "Поиск")}</div><div id="search-list"></div>`;
+  runSearch(q, token);
 }
+
+let searchSaveTimer;
 async function runSearch(q, token) {
   const box = $("#search-list");
   if (!box) return;
-  if (!q.trim()) {
-    box.innerHTML = emptyState("Что послушать?", "Введите название трека или имя исполнителя в поле поиска вверху.");
+  q = q.trim();
+  if (!q) {
+    const rec = recentQueries();
+    box.innerHTML =
+      (rec.length ? `<h2 class="section-title first">Вы искали</h2><div class="recent-q chips">${rec.map((x) => `<button class="chip" type="button" data-q="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "") +
+      `<h2 class="section-title${rec.length ? "" : " first"}">Жанры</h2><div class="genres">${GENRES.map(([name, query, c]) =>
+        `<button class="genre" type="button" data-q="${esc(query)}" style="--g:${c}"><i></i>${esc(name)}</button>`).join("")}</div>`;
     return;
   }
-  box.innerHTML = skeleton();
-  try {
-    const first = await page("/tracks", { q, linked_partitioning: "true", limit: "40", access: "playable,preview" });
-    if (token !== routeToken) return;
-    if (!first.items.length) { box.innerHTML = emptyState("Ничего не нашлось", `По запросу «${q}» треков нет. Попробуйте написать иначе.`); return; }
-    await mountTrackList(box, first, token);
-  } catch (e) { if (token === routeToken) box.innerHTML = failState(e); }
+  box.innerHTML = `<div id="s-users"></div><div id="s-tracks">${skeleton()}</div>`;
+  const [users, tracks] = await Promise.allSettled([
+    cached("su:" + q, () => page("/search/users", { q, limit: "8" })),
+    cached("st:" + q, () => page("/search/tracks", { q, linked_partitioning: "1", limit: "40" })),
+  ]);
+  if (token !== routeToken) return;
+  const us = users.status === "fulfilled" ? users.value.items.filter((u) => u?.kind === "user") : [];
+  $("#s-users").innerHTML = us.length ? `<h2 class="section-title first">Исполнители</h2><div class="shelf shelf-row">${userCards(us)}</div>` : "";
+  if (tracks.status === "rejected") { $("#s-tracks").innerHTML = failState(tracks.reason); return; }
+  if (!tracks.value.items.length) {
+    $("#s-tracks").innerHTML = emptyState("Ничего не нашлось", `По запросу «${q}» треков нет. Попробуйте написать иначе.`);
+    return;
+  }
+  $("#s-tracks").innerHTML = `<h2 class="section-title${us.length ? "" : " first"}">Треки</h2><div id="s-list"></div>`;
+  mountTrackList($("#s-list"), tracks.value, token);
+  clearTimeout(searchSaveTimer);
+  searchSaveTimer = setTimeout(() => rememberQuery(q), 1500);
 }
+
+view.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-q]"); if (!b) return;
+  searchInput.value = b.dataset.q;
+  location.hash = searchHash(b.dataset.q);
+});
+
 let searchTimer;
 searchInput.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     const q = searchInput.value.trim();
-    const target = "#/search" + (q ? "?q=" + encodeURIComponent(q) : "");
     if (parseRoute().name === "search") {
-      history.replaceState(null, "", target);
+      history.replaceState(null, "", searchHash(q));
       const token = ++routeToken;
-      const h = $(".page-title", view); if (h) h.textContent = q || "Поиск";
+      $("#search-head").innerHTML = title(q || "Поиск");
       runSearch(q, token);
-    } else location.hash = target;
-  }, 320);
+    } else location.hash = searchHash(q);
+  }, 280);
 });
+
+// Settings -------------------------------------------------------------------
+function setRow(id, head, text, on) {
+  return `<div class="set-row"><label class="set-text" for="${id}"><b>${esc(head)}</b><span>${esc(text)}</span></label>
+    <button class="switch" type="button" role="switch" id="${id}" aria-checked="${on}"></button></div>`;
+}
+
+function renderSettings() {
+  const me = state.me || {};
+  view.innerHTML = `
+    <div class="page-head">${title("Настройки")}</div>
+    <div class="settings">
+      <section class="set-group">
+        <h2>Аккаунт</h2>
+        <div class="account">
+          <img src="${esc((me.avatar_url || "").replace("-large", "-t200x200"))}" alt="">
+          <div class="set-text"><b>${esc(me.username || "")}</b><span>${esc(me.full_name || "Вход через браузер")}</span></div>
+          <button class="btn btn-ghost" type="button" data-open="${esc(me.permalink_url || "https://soundcloud.com")}">Профиль на SoundCloud</button>
+          <button class="btn btn-ink" type="button" id="logout">Выйти</button>
+        </div>
+      </section>
+      <section class="set-group">
+        <h2>Запуск</h2>
+        ${setRow("s-auto", "Запускать вместе с Windows", "SoundClaude откроется сам, когда вы войдёте в систему.", false)}
+        ${setRow("s-tray", "Сворачивать в трей при закрытии", "Крестик прячет SoundClaude к часам, музыка продолжает играть. Выйти можно из меню значка в трее.", pref.tray)}
+        ${setRow("s-startmini", "Открывать мини-плеер", "При запуске сразу показывать маленький плеер в углу экрана вместо большого окна.", pref.startMini)}
+      </section>
+      <section class="set-group">
+        <h2>Мини-плеер</h2>
+        ${setRow("s-pin", "Поверх всех окон", "Мини-плеер остаётся видимым, даже когда вы работаете в других программах.", pref.pin)}
+        <div class="set-row"><div class="set-text"><b>Открыть мини-плеер сейчас</b><span>Вернуться к большому окну можно кнопкой в углу мини-плеера.</span></div>
+          <button class="btn btn-ink" type="button" data-act="mini">Открыть</button></div>
+      </section>
+      <section class="set-group">
+        <h2>Интерфейс</h2>
+        <div class="set-row"><div class="set-text"><b>Тема</b><span>Светлый бетон днём, тёмный вечером, или как настроена Windows.</span></div>
+          <div class="seg" role="radiogroup" aria-label="Тема">${[["system", "Как в системе"], ["light", "Светлая"], ["dark", "Тёмная"]].map(([v, n]) =>
+            `<button class="chip" type="button" role="radio" data-theme-pick="${v}" aria-checked="${window.scTheme?.get() === v}">${n}</button>`).join("")}</div></div>
+        ${setRow("s-rail", "Панель «Сейчас играет»", "Обложка и очередь треков справа, когда окно достаточно широкое.", pref.rail)}
+        ${setRow("s-calm", "Сдержанные анимации", "Без движения букв, вспышек и переходов. Удобно на слабых компьютерах.", pref.calm)}
+        <div class="set-row"><div class="set-text"><b>Заставка</b><span>Показать приветственную анимацию при следующем запуске.</span></div>
+          <button class="btn btn-ghost" type="button" id="s-intro">Показать снова</button></div>
+      </section>
+      <p class="set-foot">SoundClaude 0.1.0. Музыка и данные — SoundCloud.</p>
+    </div>`;
+  const auto = $("#s-auto");
+  auto.disabled = true;
+  invoke("autostart", { on: null }).then((on) => { auto.setAttribute("aria-checked", on); auto.disabled = false; })
+    .catch(() => { auto.closest(".set-row").querySelector(".set-text span").textContent = "Недоступно в режиме предпросмотра."; });
+  $(".settings").addEventListener("click", async (e) => {
+    const s = e.target.closest(".switch");
+    if (s) {
+      if (s.disabled) return;
+      const on = s.getAttribute("aria-checked") !== "true";
+      s.setAttribute("aria-checked", on);
+      if (s.id === "s-auto") {
+        s.disabled = true;
+        try { const real = await invoke("autostart", { on }); s.setAttribute("aria-checked", real); toast(real ? "SoundClaude будет запускаться вместе с Windows" : "Автозапуск выключен"); }
+        catch (err) { s.setAttribute("aria-checked", !on); toast("Не удалось изменить автозапуск: " + err); }
+        s.disabled = false;
+      } else if (s.id === "s-startmini") pref.set("startMini", on);
+      else if (s.id === "s-tray") { pref.set("tray", on); invoke("set_close_to_tray", { on }).catch(() => {}); }
+      else if (s.id === "s-pin") { pref.set("pin", on); syncPin(); }
+      else if (s.id === "s-rail") { pref.set("rail", on); syncRail(); }
+      else if (s.id === "s-calm") { pref.set("calm", on); document.body.classList.toggle("calm", on); }
+      return;
+    }
+    const tp = e.target.closest("[data-theme-pick]");
+    if (tp) {
+      const apply = () => { window.scTheme?.set(tp.dataset.themePick); $$("[data-theme-pick]").forEach((b) => b.setAttribute("aria-checked", b === tp)); };
+      // the whole window cross-fades between themes
+      if (document.startViewTransition && !calm()) document.startViewTransition(apply); else apply();
+      return;
+    }
+    if (e.target.closest("#s-intro")) { localStorage.removeItem("sc.introSeen"); toast("Заставка покажется при следующем запуске"); }
+    if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); }
+  });
+}
 
 // ---------------------------------------------------------------- likes
 async function toggleLike(t, btn) {
@@ -331,7 +757,8 @@ async function toggleLike(t, btn) {
   setLiked(t, on);
   if (btn) { btn.classList.remove("pop"); void btn.offsetWidth; if (on) btn.classList.add("pop"); }
   try {
-    await invoke("api_send", { method: on ? "POST" : "DELETE", path: `/likes/tracks/${id}` });
+    await invoke("api_send", { method: on ? "PUT" : "DELETE", path: `/users/${state.me.id}/track_likes/${id}` });
+    dropCache("likes");
     toast(on ? "Добавлено в лайки" : "Убрано из лайков");
   } catch (e) {
     setLiked(t, !on);
@@ -343,10 +770,10 @@ function setLiked(t, on) {
   t.user_favorite = on;
   if (on) state.liked.add(id); else state.liked.delete(id);
   $$(`.track[data-id="${CSS.escape(id)}"] .t-like`).forEach((b) => b.setAttribute("aria-pressed", on));
-  if (player.current && tid(player.current) === id) $(".dock .like-btn").setAttribute("aria-pressed", on);
+  if (player.current && tid(player.current) === id) { $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); }
 }
 
-// ---------------------------------------------------------------- dock & stage
+// ---------------------------------------------------------------- player surfaces
 function syncPlayButtons() {
   const playing = player.playing;
   $$(".play-btn").forEach((b) => {
@@ -360,8 +787,43 @@ function syncPlayButtons() {
   });
   document.body.classList.toggle("paused", !playing);
 }
-
 player.addEventListener("state", syncPlayButtons);
+
+function syncModes() {
+  $$("[data-act=shuffle]").forEach((b) => b.setAttribute("aria-pressed", player.shuffle));
+  const labels = { off: "Повтор: выключен", all: "Повтор: весь список", one: "Повтор: этот трек" };
+  $$("[data-act=repeat]").forEach((b) => {
+    b.setAttribute("aria-pressed", player.repeat !== "off");
+    b.dataset.mode = player.repeat;
+    b.setAttribute("aria-label", labels[player.repeat]);
+    b.title = labels[player.repeat];
+  });
+  renderRail();
+}
+player.addEventListener("modes", syncModes);
+player.addEventListener("queue", () => renderRail());
+
+const rail = $(".rail");
+function syncRail() {
+  const on = !!state.me && pref.rail;
+  rail.hidden = !on;
+  $$("[data-act=rail]").forEach((b) => b.setAttribute("aria-pressed", on));
+}
+function renderRail() {
+  const t = player.current;
+  rail.classList.toggle("has-track", !!t);
+  if (!t) return;
+  const up = player.upcoming(25);
+  $(".rail-head").textContent = player.shuffle ? "Далее, вперемешку" : up.length ? "Далее" : "Это последний трек в списке";
+  $(".rail-queue").innerHTML = player.shuffle ? "" : up.map((i) => {
+    const q = player.queue[i];
+    return `<li data-qi="${i}"><img loading="lazy" src="${esc(art(q, "t67x67"))}" alt=""><div style="min-width:0"><div class="q-t">${esc(q.title)}</div><div class="q-a">${esc(q.user?.username)}</div></div></li>`;
+  }).join("");
+}
+$(".rail-queue").addEventListener("click", (e) => { const li = e.target.closest("[data-qi]"); if (li) player.playIndex(+li.dataset.qi); });
+$(".rail-artist").addEventListener("click", () => { const u = player.current?.user; if (u) location.hash = `#/user/${u.id}`; });
+
+function swapAnim(el) { if (calm()) return; el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
 
 player.addEventListener("track", async (e) => {
   const t = e.detail;
@@ -370,53 +832,57 @@ player.addEventListener("track", async (e) => {
     $(".dock-title").textContent = "Ничего не играет";
     $(".dock-artist").textContent = "Выберите трек в ленте";
     $(".dock-art img").removeAttribute("src");
-    dockWave.setPeaks(null, false); stageWave.setPeaks(null, false);
+    playerWaves.forEach((w) => w.setPeaks(null, false));
+    renderRail();
     return;
   }
   $$(`.track[data-id="${CSS.escape(tid(t))}"]`).forEach((r) => r.classList.add("playing"));
-  $(".dock-title").textContent = t.title;
-  $(".dock-artist").textContent = t.user?.username || "";
-  const img = $(".dock-art img");
-  img.src = art(t, "t300x300");
-  img.animate([{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "scale(1)" }], { duration: 500, easing: "cubic-bezier(.34,1.56,.64,1)" });
-  $(".dock .like-btn").setAttribute("aria-pressed", state.liked.has(tid(t)) || !!t.user_favorite);
+  const artist = t.user?.username || "";
+  $(".dock-title").textContent = t.title; $(".dock-artist").textContent = artist;
+  swapAnim($(".dock-meta"));
+  $(".dock-art img").src = art(t, "t300x300");
+  $(".rail-art").src = art(t); swapAnim($(".rail-art"));
+  $(".rail-title").textContent = t.title; $(".rail-artist").textContent = artist;
+  const liked = state.liked.has(tid(t)) || !!t.user_favorite;
+  $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", liked));
   $(".stage-art").src = art(t);
   $(".stage-title").textContent = t.title;
-  $(".stage-artist").textContent = t.user?.username || "";
-  $(".stage-artist").dataset.url = t.user?.permalink_url || "";
+  $(".stage-artist").textContent = artist;
+  $(".stage-artist").dataset.user = t.user?.id || "";
+  const likes = t.likes_count ?? t.favoritings_count;
   $(".stage-stats").innerHTML = [
-    t.playback_count != null ? `<span>${fmtCount(t.playback_count)} ${plural(t.playback_count, ["прослушивание", "прослушивания", "прослушиваний"])}</span>` : "",
-    (t.likes_count ?? t.favoritings_count) != null ? `<span>${fmtCount(t.likes_count ?? t.favoritings_count)} ${plural(t.likes_count ?? t.favoritings_count, ["лайк", "лайка", "лайков"])}</span>` : "",
+    t.playback_count != null ? `<span>${countWord(t.playback_count, ["прослушивание", "прослушивания", "прослушиваний"])}</span>` : "",
+    likes != null ? `<span>${countWord(likes, ["лайк", "лайка", "лайков"])}</span>` : "",
     t.genre ? `<span>${esc(t.genre)}</span>` : "",
   ].join("");
-  $(".dock .dur").textContent = fmtTime((t.duration || 0) / 1000);
-  dockWave.setProgress(0); stageWave.setProgress(0);
-  dockWave.setPeaks(new Array(40).fill(0.06), false);
-  stageWave.setPeaks(new Array(40).fill(0.06), false);
-  ambientFrom(art(t, "t67x67"));
+  $$(".time.dur").forEach((el) => { el.textContent = fmtTime((t.duration || 0) / 1000); });
+  playerWaves.forEach((w) => { w.setProgress(0); w.setPeaks(new Array(40).fill(0.06), false); });
+  colorOf(art(t, "t67x67")).then((c) => { if (c && player.current === t) document.documentElement.style.setProperty("--ambient", c); });
+  renderRail();
 
   // keep the feed hero on what is playing
-  if (heroWave && state.hero && tid(state.hero.track) !== tid(t) && $("#hero-slot")) renderHero(t, player.queue);
+  if (heroWave && state.hero && tid(state.hero.track) !== tid(t) && $("#hero-slot")) renderHero(t, player.queue, "Сейчас играет");
 
   const peaks = await peaksFor(t);
-  if (player.current !== t) return;
-  if (peaks) { dockWave.setPeaks(peaks, true); stageWave.setPeaks(peaks, true); }
+  if (player.current !== t || !peaks) return;
+  playerWaves.forEach((w) => w.setPeaks(peaks, true));
 });
 
+let lastCur = "", lastDur = "";
 player.addEventListener("time", () => {
   const p = player.progress;
-  if (!dockWave.dragging) dockWave.setProgress(p);
-  if (!stageWave.dragging) stageWave.setProgress(p);
+  playerWaves.forEach((w) => { if (!w.dragging) w.setProgress(p); });
   if (heroWave && !heroWave.dragging && player.current && state.hero && tid(player.current) === tid(state.hero.track)) heroWave.setProgress(p);
   const cur = fmtTime(player.time), dur = fmtTime(player.duration);
-  $$(".time.cur").forEach((el) => { if (el.textContent !== cur) el.textContent = cur; });
-  $$(".time.dur").forEach((el) => { if (el.textContent !== dur) el.textContent = dur; });
+  if (cur !== lastCur) { lastCur = cur; $$(".time.cur").forEach((el) => { el.textContent = cur; }); }
+  if (dur !== lastDur) { lastDur = dur; $$(".time.dur").forEach((el) => { el.textContent = dur; }); }
 });
 
 player.addEventListener("error", (e) => toast(explain(e.detail)));
 
 document.addEventListener("click", (e) => {
-  const act = e.target.closest("[data-act]")?.dataset.act;
+  const btn = e.target.closest("[data-act]");
+  const act = btn?.dataset.act;
   if (act === "toggle") {
     if (!player.current && state.hero) {
       const l = state.hero.list; player.playList(l, Math.max(0, l.findIndex((x) => tid(x) === tid(state.hero.track))));
@@ -424,15 +890,21 @@ document.addEventListener("click", (e) => {
   }
   else if (act === "next") player.next();
   else if (act === "prev") player.prev();
-  else if (act === "like" && player.current) toggleLike(player.current, e.target.closest("[data-act]"));
+  else if (act === "like" && player.current) toggleLike(player.current, btn);
   else if (act === "mute") { player.toggleMute(); syncVolume(); }
+  else if (act === "shuffle") player.setShuffle(!player.shuffle);
+  else if (act === "repeat") player.cycleRepeat();
+  else if (act === "rail") { pref.set("rail", !pref.rail); syncRail(); }
+  else if (act === "mini") setMini(true);
   const open = e.target.closest("[data-open]")?.dataset.open;
   if (open) openExternal(open);
 });
 
 const vol = $(".volume input");
 function syncVolume() {
-  vol.value = player.audio.muted ? 0 : player.audio.volume;
+  const v = player.audio.muted ? 0 : player.audio.volume;
+  vol.value = v;
+  vol.style.setProperty("--v", v * 100 + "%");
   $(".volume").classList.toggle("muted", player.audio.muted || player.audio.volume === 0);
 }
 vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
@@ -444,38 +916,94 @@ function setStage(open) {
   if (open === !stage.hidden) return;
   if (open && !player.current) return;
   const apply = () => { stage.hidden = !open; };
-  if (document.startViewTransition && !reduceMotion) document.startViewTransition(apply); else apply();
+  if (document.startViewTransition && !calm()) document.startViewTransition(apply); else apply();
 }
 $(".dock-art").addEventListener("click", () => setStage(true));
 $(".stage-close").addEventListener("click", () => setStage(false));
-$(".stage-artist").addEventListener("click", (e) => { const u = e.currentTarget.dataset.url; if (u) openExternal(u); });
+$(".stage-artist").addEventListener("click", (e) => { const u = e.currentTarget.dataset.user; if (u) { setStage(false); location.hash = `#/user/${u}`; } });
 
-// Ambient tint from the artwork (flat colour, no gradients)
-function ambientFrom(src) {
-  if (!src) return;
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.onload = () => {
-    try {
-      const c = document.createElement("canvas"); c.width = c.height = 16;
-      const g = c.getContext("2d"); g.drawImage(img, 0, 0, 16, 16);
-      const d = g.getImageData(0, 0, 16, 16).data;
-      let r = 0, gg = 0, b = 0, w = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
-        const weight = 1 + (mx - mn) / 32;   // favour saturated pixels
-        r += d[i] * weight; gg += d[i + 1] * weight; b += d[i + 2] * weight; w += weight;
-      }
-      document.documentElement.style.setProperty("--ambient", `rgb(${Math.round(r / w)},${Math.round(gg / w)},${Math.round(b / w)})`);
-    } catch {}
-  };
-  img.src = src;
+// ---------------------------------------------------------------- mini player
+// A separate small window (mini.html). This window keeps the audio, hides
+// while the mini player is up and streams it what is playing.
+const TE = window.__TAURI__?.event;
+const toMini = {
+  np() {
+    if (!state.mini || !TE) return;
+    const t = player.current;
+    const ambient = getComputedStyle(document.documentElement).getPropertyValue("--ambient").trim();
+    TE.emit("np", {
+      ambient,
+      track: t && { id: tid(t), title: t.title, artist: t.user?.username || "", art: art(t, "t300x300"),
+        duration: player.duration || (t.duration || 0) / 1000, liked: state.liked.has(tid(t)) || !!t.user_favorite },
+      peaks: t ? state.waves.get(t.waveform_url) || null : null,
+      resume: !t && state.hero ? { title: state.hero.track.title, artist: state.hero.track.user?.username || "", art: art(state.hero.track, "t300x300") } : null,
+    });
+  },
+  state() { if (state.mini && TE) TE.emit("pstate", { playing: player.playing, loading: player.loading && !!player.current }); },
+  time() { if (state.mini && TE) TE.emit("ptime", { t: player.time, d: player.duration }); },
+  all() { this.np(); this.state(); this.time(); },
+};
+player.addEventListener("state", () => toMini.state());
+player.addEventListener("time", () => toMini.time());
+player.addEventListener("track", async (e) => {
+  toMini.np();
+  const t = e.detail;
+  if (t && (await peaksFor(t)) && player.current === t) toMini.np();   // again, now with the waveform
+});
+
+if (TE) {
+  invoke("set_close_to_tray", { on: pref.tray }).catch(() => {});
+  // tray menu: the rest ("show", "quit") is handled in Rust
+  TE.listen("tray", ({ payload }) => {
+    if (payload === "mini") setMini(true);
+    else if (payload === "toggle") {
+      if (!player.current && state.hero) { const l = state.hero.list; player.playList(l, Math.max(0, l.findIndex((x) => tid(x) === tid(state.hero.track)))); }
+      else player.toggle();
+    }
+    else if (payload === "next") player.next();
+  });
+  player.addEventListener("track", (e) => {
+    const t = e.detail;
+    invoke("set_tray_tooltip", { text: t ? `${t.title} — ${t.user?.username || ""}` : "SoundClaude" }).catch(() => {});
+  });
+  TE.listen("mini-ready", () => toMini.all());
+  TE.listen("mini-shown", () => { state.mini = true; toMini.all(); });
+  TE.listen("mini-hidden", () => { state.mini = false; });
+  TE.listen("mini-cmd", ({ payload: { act, value } }) => {
+    if (act === "toggle") {
+      if (!player.current && state.hero) { const l = state.hero.list; player.playList(l, Math.max(0, l.findIndex((x) => tid(x) === tid(state.hero.track)))); }
+      else player.toggle();
+    }
+    else if (act === "next") player.next();
+    else if (act === "prev") player.prev();
+    else if (act === "seek") player.seek(value);
+    else if (act === "nudge") player.nudge(value);
+    else if (act === "like" && player.current) toggleLike(player.current, null);
+    else if (act === "vol") {
+      const v = Math.round(Math.max(0, Math.min(1, (player.audio.muted ? 0 : player.audio.volume) + value)) * 100) / 100;
+      player.setVolume(v); syncVolume();
+      TE.emit("pvol", v);
+    }
+  });
+}
+
+function syncPin() {
+  if (state.mini) invoke("set_pinned", { pinned: pref.pin }).catch(() => {});
+}
+
+async function setMini(on) {
+  if (!on) { invoke("mini_hide").catch(() => {}); return; }
+  if (!stage.hidden) stage.hidden = true;
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem("sc.miniPos") || "null"); } catch {}
+  try { await invoke("mini_show", { pinned: pref.pin, x: pos?.x ?? null, y: pos?.y ?? null }); }
+  catch (err) { if (err !== "no_backend") toast("Не удалось открыть мини-плеер: " + err); }
 }
 
 // ---------------------------------------------------------------- keyboard
 addEventListener("keydown", (e) => {
   const typing = e.target.closest?.("input, textarea");
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" || (e.ctrlKey && e.code === "KeyK")) {
+  if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
     e.preventDefault(); if (state.me) { searchInput.focus(); searchInput.select(); } return;
   }
   if (e.key === "Escape") { if (!stage.hidden) setStage(false); else if (typing) e.target.blur(); return; }
@@ -499,19 +1027,35 @@ loginBtn.addEventListener("click", async () => {
   showLoginError("");
   setWaiting(true);
   try {
-    const me = await invoke("login");
+    const me = await invoke("login", { browser: localStorage.getItem("sc.browser") || null });
     setWaiting(false);
-    // the sign-in waveform plays itself through as confirmation
-    if (!reduceMotion) await sweep(loginWave, 650);
+    if (!calm()) await sweep(loginWave, 650);
     signedIn(me);
   } catch (e) {
     setWaiting(false);
     if (e === "cancelled") return;
     showLoginError(explain(e));
-    if (e === "no_keys") $("#keys").open = true;
   }
 });
 $("#login-cancel").addEventListener("click", () => invoke("cancel_login"));
+
+function renderBrowsers(res) {
+  const list = res?.list || [];
+  if (!list.length) return;
+  const box = $(".browser-pick .chips");
+  const names = { chrome: "Chrome", firefox: "Firefox", edge: "Edge", yandex: "Яндекс", opera: "Opera", operagx: "Opera GX", brave: "Brave" };
+  const def = list.some((b) => b.id === res.default) ? res.default : list[0].id;
+  let cur = localStorage.getItem("sc.browser");
+  if (cur == null || !list.some((b) => b.id === cur)) cur = def;
+  box.innerHTML = list.map((b) =>
+    `<button type="button" class="chip" role="radio" data-id="${esc(b.id)}" aria-checked="${b.id === cur}">${esc(names[b.id] || b.name)}${b.id === res.default ? ", по умолчанию" : ""}</button>`).join("");
+  box.addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    localStorage.setItem("sc.browser", c.dataset.id);
+    $$(".chip", box).forEach((x) => x.setAttribute("aria-checked", x === c));
+  });
+  $(".browser-pick").hidden = list.length < 2;
+}
 
 function sweep(wave, ms) {
   return new Promise((res) => {
@@ -525,40 +1069,22 @@ function sweep(wave, ms) {
   });
 }
 
-$("#keys-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  try {
-    await invoke("save_keys", { clientId: f.get("client_id"), clientSecret: f.get("client_secret") });
-    e.target.client_secret.value = "";
-    e.target.client_secret.placeholder = "Сохранён";
-    const saved = $(".keys-saved"); saved.hidden = false; setTimeout(() => (saved.hidden = true), 2400);
-    showLoginError("");
-  } catch (err) { showLoginError(explain(err)); }
-});
-$("#copy-redirect").addEventListener("click", async (e) => {
-  try { await navigator.clipboard.writeText($("#redirect-uri").textContent); e.target.textContent = "Скопировано"; }
-  catch { e.target.textContent = "Выделите и скопируйте вручную"; }
-  setTimeout(() => (e.target.textContent = "Скопировать"), 2000);
-});
-
-$("#logout").addEventListener("click", async () => {
-  await invoke("logout").catch(() => {});
-  signedOut("");
-});
-
 function showSignedInChrome(on) {
   $("#login").hidden = on;
   $(".side").hidden = !on;
   view.hidden = !on;
   $(".dock").hidden = !on;
   $(".search").hidden = !on;
+  syncRail();
 }
 
 function signedOut(msg) {
   state.me = null;
+  cache.clear();
   player.stop();
   stage.hidden = true;
+  if (state.mini) setMini(false);
+  toMini.np();
   showSignedInChrome(false);
   loginWave.setProgress(0);
   showLoginError(msg);
@@ -572,7 +1098,7 @@ function signedIn(me) {
   const av = $(".me-avatar");
   if (me?.avatar_url) av.src = me.avatar_url.replace("-large", "-t200x200"); else av.removeAttribute("src");
   // know what's liked without opening the Likes page
-  page("/me/likes/tracks", { linked_partitioning: "true", limit: "200" })
+  page(`/users/${me.id}/track_likes`, { linked_partitioning: "1", limit: "200" })
     .then((p) => p.items.forEach((x) => { const t = trackOf(x); if (t) state.liked.add(tid(t)); }))
     .catch(() => {});
   if (!location.hash || location.hash === "#") history.replaceState(null, "", "#/feed");
@@ -581,13 +1107,8 @@ function signedIn(me) {
 
 // ---------------------------------------------------------------- boot
 async function boot() {
-  let st = { logged_in: false, client_id: "", has_secret: false, redirect_uri: "" };
+  let st = { logged_in: false };
   try { st = await invoke("status"); } catch {}
-  $("#redirect-uri").textContent = st.redirect_uri || $("#redirect-uri").textContent;
-  const form = $("#keys-form");
-  form.client_id.value = st.client_id || "";
-  if (st.has_secret) form.client_secret.placeholder = "Сохранён";
-  if (!st.client_id || !st.has_secret) $("#keys").open = true;
 
   let me = null;
   if (st.logged_in) {
@@ -595,7 +1116,11 @@ async function boot() {
   }
   showSignedInChrome(!!me);
   if (me) signedIn(me);
+  syncModes();
+  const startMini = !!me && pref.startMini && localStorage.getItem("sc.introSeen");
+  if (startMini) setMini(true); else invoke("show_main").catch(() => {});
 
+  invoke("browsers").then(renderBrowsers).catch(() => {});
   syncPlayButtons();
   const peaks = signaturePeaks(loginWave.count);
   loginWave.setPeaks(peaks, false);
@@ -609,12 +1134,12 @@ async function boot() {
       peaks,
       target: onLogin ? $("#login-wave") : $("#dock-wave"),
       targetWave: onLogin ? loginWave : dockWave,
-      targetColor: onLogin ? "#2A2D33" : "#AEB4BD",
+      targetColor: onLogin ? waveColors().login : waveColors().base,
     });
   } else {
     $("#intro").remove(); $("#intro-canvas").remove(); $(".intro-skip").remove();
     document.body.classList.remove("booting");
-    if (!reduceMotion) $("#app").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+    if (!calm()) $("#app").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
   }
 }
 
