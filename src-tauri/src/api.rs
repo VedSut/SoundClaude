@@ -1,7 +1,8 @@
-//! SoundCloud public API client: authorised requests, token refresh,
-//! stream resolution and waveform data.
+//! SoundCloud through the same API the soundcloud.com website uses
+//! (api-v2). The signed-in session is the website's own `oauth_token`,
+//! picked up from the browser after the user signs in there.
 
-use crate::store::{self, Config, Tokens};
+use crate::store;
 use reqwest::{header, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,17 +11,24 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 
-pub const API: &str = "https://api.soundcloud.com";
-pub const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
+pub const API: &str = "https://api-v2.soundcloud.com";
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Session {
+    pub oauth_token: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Cached {
+    client_id: String,
+}
 
 pub struct Sc {
     pub dir: PathBuf,
     pub http: reqwest::Client,
-    /// Same client but without following redirects: stream URLs answer
-    /// with a 302 to a signed CDN address that the audio element can play.
-    pub raw: reqwest::Client,
-    pub config: Mutex<Config>,
-    pub tokens: tokio::sync::Mutex<Option<Tokens>>,
+    pub session: tokio::sync::Mutex<Option<Session>>,
+    client_id: tokio::sync::Mutex<Option<String>>,
     pub cancel_login: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -30,128 +38,80 @@ pub struct Stream {
     pub kind: &'static str,
 }
 
-#[derive(Deserialize)]
-pub struct TokenResponse {
-    pub access_token: String,
-    pub refresh_token: Option<String>,
-    pub expires_in: Option<u64>,
-}
-
-impl TokenResponse {
-    pub fn into_tokens(self, previous_refresh: Option<String>) -> Tokens {
-        Tokens {
-            access_token: self.access_token,
-            refresh_token: self.refresh_token.or(previous_refresh),
-            expires_at: store::now() + self.expires_in.unwrap_or(3600),
-        }
-    }
-}
-
 impl Sc {
     pub fn new(dir: PathBuf) -> Self {
-        let ua = concat!("SoundClaude/", env!("CARGO_PKG_VERSION"));
         let http = reqwest::Client::builder()
-            .user_agent(ua)
+            .user_agent(UA)
             .timeout(std::time::Duration::from_secs(25))
             .build()
             .expect("http client");
-        let raw = reqwest::Client::builder()
-            .user_agent(ua)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(25))
-            .build()
-            .expect("http client");
-
-        let mut config: Config = store::load(&dir.join("config.json")).unwrap_or_default();
-        if config.client_id.is_empty() {
-            config.client_id = std::env::var("SC_CLIENT_ID").unwrap_or_default();
-            config.client_secret = std::env::var("SC_CLIENT_SECRET").unwrap_or_default();
-        }
-        let tokens: Option<Tokens> = store::load(&dir.join("session.json"));
-
+        let session: Option<Session> =
+            store::load(&dir.join("session.json")).filter(|s: &Session| !s.oauth_token.is_empty());
+        let cached: Option<Cached> = store::load(&dir.join("client.json"));
         Self {
             dir,
             http,
-            raw,
-            config: Mutex::new(config),
-            tokens: tokio::sync::Mutex::new(tokens),
+            session: tokio::sync::Mutex::new(session),
+            client_id: tokio::sync::Mutex::new(cached.map(|c| c.client_id).filter(|c| !c.is_empty())),
             cancel_login: Mutex::new(None),
         }
     }
 
-    pub fn config(&self) -> Config {
-        self.config.lock().unwrap().clone()
+    pub async fn logged_in(&self) -> bool {
+        self.session.lock().await.is_some()
     }
 
-    pub fn save_config(&self, cfg: Config) -> Result<(), String> {
-        store::save(&self.dir.join("config.json"), &cfg)?;
-        *self.config.lock().unwrap() = cfg;
-        Ok(())
-    }
-
-    pub async fn set_tokens(&self, t: Option<Tokens>) -> Result<(), String> {
+    pub async fn set_session(&self, s: Option<Session>) -> Result<(), String> {
         let path = self.dir.join("session.json");
-        match &t {
-            Some(t) => store::save(&path, t)?,
+        match &s {
+            Some(s) => store::save(&path, s)?,
             None => store::remove(&path),
         }
-        *self.tokens.lock().await = t;
+        *self.session.lock().await = s;
         Ok(())
     }
 
-    pub async fn logged_in(&self) -> bool {
-        self.tokens.lock().await.is_some()
-    }
-
-    async fn refresh(&self, t: &Tokens) -> Result<Tokens, String> {
-        let cfg = self.config();
-        let refresh = t.refresh_token.clone().ok_or("session_expired")?;
-        let res = self
+    /// The public client id of the soundcloud.com web app, read from its scripts.
+    async fn client_id(&self, refresh: bool) -> Result<String, String> {
+        let mut guard = self.client_id.lock().await;
+        if !refresh {
+            if let Some(id) = guard.as_ref() {
+                return Ok(id.clone());
+            }
+        }
+        let html = self
             .http
-            .post(TOKEN_URL)
-            .header(header::ACCEPT, "application/json; charset=utf-8")
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", cfg.client_id.as_str()),
-                ("client_secret", cfg.client_secret.as_str()),
-                ("refresh_token", refresh.as_str()),
-            ])
+            .get("https://soundcloud.com/")
             .send()
             .await
+            .map_err(|_| "network")?
+            .text()
+            .await
             .map_err(|_| "network")?;
-        if !res.status().is_success() {
-            return Err("session_expired".into());
-        }
-        let tr: TokenResponse = res.json().await.map_err(|_| "session_expired")?;
-        Ok(tr.into_tokens(Some(refresh)))
-    }
-
-    /// A valid access token, refreshed when it is about to expire.
-    async fn token(&self, force: bool) -> Result<String, String> {
-        let mut guard = self.tokens.lock().await;
-        let current = guard.clone().ok_or("not_logged_in")?;
-        if !force && current.expires_at > store::now() + 60 {
-            return Ok(current.access_token);
-        }
-        match self.refresh(&current).await {
-            Ok(fresh) => {
-                store::save(&self.dir.join("session.json"), &fresh)?;
-                let token = fresh.access_token.clone();
-                *guard = Some(fresh);
-                Ok(token)
-            }
-            Err(e) => {
-                if e == "session_expired" {
-                    store::remove(&self.dir.join("session.json"));
-                    *guard = None;
-                }
-                Err(e)
+        let mut scripts: Vec<String> = html
+            .split("<script")
+            .filter_map(|chunk| {
+                let start = chunk.find("src=\"")? + 5;
+                let end = chunk[start..].find('"')? + start;
+                let src = &chunk[start..end];
+                (src.starts_with("https://a-v2.sndcdn.com/") && src.ends_with(".js")).then(|| src.to_string())
+            })
+            .collect();
+        scripts.reverse(); // the id lives in one of the last bundles
+        for src in scripts {
+            let Ok(res) = self.http.get(&src).send().await else { continue };
+            let Ok(js) = res.text().await else { continue };
+            if let Some(id) = find_client_id(&js) {
+                let _ = store::save(&self.dir.join("client.json"), &Cached { client_id: id.clone() });
+                *guard = Some(id.clone());
+                return Ok(id);
             }
         }
+        Err("no_client_id".into())
     }
 
     fn api_url(path: &str, query: Option<&HashMap<String, String>>) -> Result<url::Url, String> {
-        let full = if path.starts_with("https://api.soundcloud.com/") {
+        let full = if path.starts_with("https://api-v2.soundcloud.com/") {
             path.to_string()
         } else if path.starts_with('/') && !path.contains("..") && !path.contains("//") {
             format!("{API}{path}")
@@ -159,49 +119,49 @@ impl Sc {
             return Err("bad_path".into());
         };
         let mut url = url::Url::parse(&full).map_err(|_| "bad_path")?;
-        if url.host_str() != Some("api.soundcloud.com") {
+        if url.host_str() != Some("api-v2.soundcloud.com") {
             return Err("bad_path".into());
         }
         if let Some(q) = query {
-            let mut pairs = url.query_pairs_mut();
-            for (k, v) in q {
-                pairs.append_pair(k, v);
-            }
+            set_params(&mut url, q.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         }
         Ok(url)
     }
 
-    async fn send(
-        &self,
-        client: &reqwest::Client,
-        method: Method,
-        url: &url::Url,
-    ) -> Result<reqwest::Response, String> {
-        let mut force = false;
+    /// Authorised request. A rejected client id is refreshed once; a
+    /// rejected session signs the user out.
+    async fn send(&self, method: Method, mut url: url::Url) -> Result<reqwest::Response, String> {
+        let token = self.session.lock().await.as_ref().map(|s| s.oauth_token.clone());
+        let mut refreshed = false;
         loop {
-            let token = self.token(force).await?;
-            let res = client
+            let cid = self.client_id(refreshed).await?;
+            set_params(&mut url, [("client_id", cid.as_str())]);
+            let mut req = self
+                .http
                 .request(method.clone(), url.clone())
-                .header(header::AUTHORIZATION, format!("OAuth {token}"))
-                .header(header::ACCEPT, "application/json; charset=utf-8")
-                .send()
-                .await
-                .map_err(|_| "network")?;
-            if res.status() == StatusCode::UNAUTHORIZED && !force {
-                force = true;
+                .header(header::ACCEPT, "application/json, text/javascript, */*; q=0.1")
+                .header(header::ORIGIN, "https://soundcloud.com")
+                .header(header::REFERER, "https://soundcloud.com/");
+            if let Some(t) = &token {
+                req = req.header(header::AUTHORIZATION, format!("OAuth {t}"));
+            }
+            let res = req.send().await.map_err(|_| "network")?;
+            let status = res.status();
+            if (status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN) && !refreshed {
+                refreshed = true;
                 continue;
+            }
+            if status == StatusCode::UNAUTHORIZED && token.is_some() {
+                self.set_session(None).await?;
+                return Err("session_expired".into());
             }
             return Ok(res);
         }
     }
 
-    pub async fn get_json(
-        &self,
-        path: &str,
-        query: Option<&HashMap<String, String>>,
-    ) -> Result<Value, String> {
+    pub async fn get_json(&self, path: &str, query: Option<&HashMap<String, String>>) -> Result<Value, String> {
         let url = Self::api_url(path, query)?;
-        let res = self.send(&self.http, Method::GET, &url).await?;
+        let res = self.send(Method::GET, url).await?;
         let status = res.status();
         if !status.is_success() {
             return Err(format!("http_{}", status.as_u16()));
@@ -217,7 +177,7 @@ impl Sc {
             _ => return Err("bad_method".into()),
         };
         let url = Self::api_url(path, None)?;
-        let res = self.send(&self.http, method, &url).await?;
+        let res = self.send(method, url).await?;
         if res.status().is_success() {
             Ok(())
         } else {
@@ -225,53 +185,68 @@ impl Sc {
         }
     }
 
-    /// Turn an authorised `/streams/...` address into a playable signed URL.
-    async fn follow(&self, stream_url: &str) -> Result<String, String> {
-        let url = Self::api_url(stream_url, None)?;
-        let res = self.send(&self.raw, Method::GET, &url).await?;
-        let status = res.status();
-        if status.is_redirection() {
-            return res
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-                .ok_or_else(|| "no_location".into());
-        }
-        if status.is_success() {
-            let v: Value = res.json().await.map_err(|_| "bad_response")?;
-            if let Some(u) = v.get("url").and_then(Value::as_str) {
-                return Ok(u.to_string());
-            }
-        }
-        Err(format!("http_{}", status.as_u16()))
-    }
-
-    pub async fn resolve_stream(&self, urn: &str) -> Result<Stream, String> {
-        if urn.contains('/') || urn.contains("..") {
+    /// Pick a playable transcoding of the track and return its signed URL.
+    pub async fn resolve_stream(&self, id: &str) -> Result<Stream, String> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err("bad_path".into());
         }
-        let v = self.get_json(&format!("/tracks/{urn}/streams"), None).await?;
-        let order = [
-            ("http_mp3_128_url", "mp3"),
-            ("hls_aac_160_url", "hls"),
-            ("hls_mp3_128_url", "hls"),
-            ("hls_opus_64_url", "hls"),
-            ("preview_mp3_128_url", "mp3"),
-        ];
+        let t = self.get_json(&format!("/tracks/{id}"), None).await?;
+        let auth = t.get("track_authorization").and_then(Value::as_str).unwrap_or_default().to_string();
+        let list = t
+            .pointer("/media/transcodings")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let rank = |tc: &Value| -> Option<(u8, &'static str)> {
+            let proto = tc.pointer("/format/protocol").and_then(Value::as_str)?;
+            let mime = tc.pointer("/format/mime_type").and_then(Value::as_str).unwrap_or_default();
+            if proto.contains("encrypted") {
+                return None;
+            }
+            // 30-second previews only if nothing full-length is offered
+            let snipped = if tc.get("snipped").and_then(Value::as_bool).unwrap_or(false) { 10 } else { 0 };
+            let hq = tc.get("preset").and_then(Value::as_str).map_or(false, |p| p.contains("160"));
+            let (r, kind) = match (proto, mime) {
+                ("progressive", m) if m.contains("mpeg") => (0, "mp3"),
+                // AAC over HLS is what current tracks carry; the plain "mpegurl" one often 404s
+                ("hls", m) if m.contains("mp4") => (if hq { 1 } else { 2 }, "hls"),
+                ("hls", m) if m.contains("mpeg") => (3, "hls"),
+                ("hls", m) if m.contains("ogg") => (4, "hls"),
+                ("progressive", _) => (5, "mp3"),
+                _ => return None,
+            };
+            Some((r + snipped, kind))
+        };
+        let mut options: Vec<(u8, &'static str, String)> = list
+            .iter()
+            .filter_map(|tc| {
+                let (r, kind) = rank(tc)?;
+                let url = tc.get("url").and_then(Value::as_str)?.to_string();
+                Some((r, kind, url))
+            })
+            .collect();
+        options.sort_by_key(|o| o.0);
+
         let mut last = String::from("no_stream");
-        for (key, kind) in order {
-            if let Some(u) = v.get(key).and_then(Value::as_str) {
-                match self.follow(u).await {
-                    Ok(url) => return Ok(Stream { url, kind }),
-                    Err(e) => last = e,
+        for (_, kind, u) in options {
+            let mut q = HashMap::new();
+            if !auth.is_empty() {
+                q.insert("track_authorization".to_string(), auth.clone());
+            }
+            match self.get_json(&u, Some(&q)).await {
+                Ok(v) => {
+                    if let Some(url) = v.get("url").and_then(Value::as_str) {
+                        return Ok(Stream { url: url.to_string(), kind });
+                    }
                 }
+                Err(e) => last = e,
             }
         }
         Err(last)
     }
 
-    /// Real waveform peaks from SoundCloud's waveform JSON, reduced to `n` bars in 0..1.
+    /// Real waveform peaks, reduced to `n` bars in 0..1.
     pub async fn waveform(&self, waveform_url: &str, n: usize) -> Result<Vec<f32>, String> {
         let mut url = url::Url::parse(waveform_url).map_err(|_| "bad_url")?;
         let host_ok = url
@@ -307,14 +282,45 @@ impl Sc {
             .unwrap_or_else(|| w.samples.iter().cloned().fold(1.0, f32::max))
             .max(1.0);
         let len = w.samples.len();
-        let out = (0..n)
+        Ok((0..n)
             .map(|i| {
                 let a = i * len / n;
                 let b = (((i + 1) * len) / n).max(a + 1).min(len);
                 let peak = w.samples[a..b].iter().cloned().fold(0.0, f32::max);
                 (peak / height).clamp(0.0, 1.0)
             })
-            .collect();
-        Ok(out)
+            .collect())
     }
+}
+
+fn set_params<'a>(url: &mut url::Url, params: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let params: Vec<(&str, &str)> = params.into_iter().collect();
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| !params.iter().any(|(p, _)| p == k))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let mut q = url.query_pairs_mut();
+    q.clear();
+    for (k, v) in &kept {
+        q.append_pair(k, v);
+    }
+    for (k, v) in params {
+        q.append_pair(k, v);
+    }
+}
+
+fn find_client_id(js: &str) -> Option<String> {
+    for marker in ["client_id:\"", "client_id=\"", "client_id:'", "?client_id="] {
+        let mut from = 0;
+        while let Some(pos) = js[from..].find(marker) {
+            let start = from + pos + marker.len();
+            let id: String = js[start..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            if id.len() == 32 {
+                return Some(id);
+            }
+            from = start;
+        }
+    }
+    None
 }

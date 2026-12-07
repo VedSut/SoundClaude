@@ -14,6 +14,9 @@ export class Player extends EventTarget {
     this.loading = false;
     this.token = 0;
     this.pendingSeek = null;
+    this.shuffle = localStorage.getItem("sc.shuffle") === "1";
+    this.repeat = localStorage.getItem("sc.repeat") || "off";   // off | all | one
+    this.history = [];                                          // indices played while shuffling
 
     const vol = parseFloat(localStorage.getItem("sc.volume") ?? "0.8");
     this.audio.volume = isFinite(vol) ? vol : 0.8;
@@ -54,7 +57,35 @@ export class Player extends EventTarget {
 
   async playList(list, i, seek = null) {
     this.queue = list.slice();
+    this.history = [];
     await this.playIndex(i, seek);
+  }
+
+  /** Start a list at a random playable track with shuffle on. */
+  playShuffled(list) {
+    const ok = list.map((t, i) => (playable(t) ? i : -1)).filter((i) => i >= 0);
+    if (!ok.length) return;
+    this.setShuffle(true);
+    this.playList(list, ok[Math.floor(Math.random() * ok.length)]);
+  }
+
+  setShuffle(on) {
+    this.shuffle = on; this.history = [];
+    localStorage.setItem("sc.shuffle", on ? "1" : "0");
+    this.emit("modes");
+  }
+
+  cycleRepeat() {
+    this.repeat = { off: "all", all: "one", one: "off" }[this.repeat] || "off";
+    localStorage.setItem("sc.repeat", this.repeat);
+    this.emit("modes");
+  }
+
+  /** Indices that will play after the current one, in order (best guess while shuffling). */
+  upcoming(n = 30) {
+    const out = [];
+    for (let i = this.index + 1; i < this.queue.length && out.length < n; i++) if (playable(this.queue[i])) out.push(i);
+    return out;
   }
 
   async playIndex(i, seek = null) {
@@ -71,7 +102,7 @@ export class Player extends EventTarget {
     this.emit("state");
     this.updateSession(t);
     try {
-      const s = await invoke("resolve_stream", { urn: tid(t) });
+      const s = await invoke("resolve_stream", { id: tid(t) });
       if (token !== this.token) return;
       this.attach(s);
       await this.audio.play();
@@ -107,14 +138,30 @@ export class Player extends EventTarget {
   }
 
   next(auto = false) {
+    if (auto && this.repeat === "one" && this.current) { this.audio.currentTime = 0; this.audio.play().catch(() => {}); return; }
+    if (this.shuffle) {
+      const ok = this.queue.map((t, i) => (playable(t) && i !== this.index ? i : -1)).filter((i) => i >= 0);
+      if (!ok.length) { if (auto) this.emit("state"); return; }
+      const fresh = ok.filter((i) => !this.history.includes(i));
+      const pool = fresh.length ? fresh : (this.repeat === "all" || !auto ? ok : []);
+      if (!pool.length) { this.emit("state"); return; }
+      if (!fresh.length) this.history = [];
+      this.history.push(this.index);
+      return this.playIndex(pool[Math.floor(Math.random() * pool.length)]);
+    }
     for (let i = this.index + 1; i < this.queue.length; i++) {
       if (playable(this.queue[i])) return this.playIndex(i);
+    }
+    if (this.repeat === "all" || !auto) {
+      for (let i = 0; i < this.index; i++) if (playable(this.queue[i])) return this.playIndex(i);
     }
     if (auto) this.emit("state");
   }
 
   prev() {
-    if (this.time > 3 || this.index <= 0) { this.audio.currentTime = 0; return; }
+    if (this.time > 3) { this.audio.currentTime = 0; return; }
+    if (this.shuffle && this.history.length) return this.playIndex(this.history.pop());
+    if (this.index <= 0) { this.audio.currentTime = 0; return; }
     for (let i = this.index - 1; i >= 0; i--) if (playable(this.queue[i])) return this.playIndex(i);
   }
 
@@ -143,7 +190,7 @@ export class Player extends EventTarget {
     this.audio.pause();
     if (this.hls) { this.hls.destroy(); this.hls = null; }
     this.audio.removeAttribute("src");
-    this.queue = []; this.index = -1; this.current = null; this.loading = false;
+    this.queue = []; this.history = []; this.index = -1; this.current = null; this.loading = false;
     this.emit("track", null); this.emit("state");
   }
 

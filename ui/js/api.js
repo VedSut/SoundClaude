@@ -28,16 +28,24 @@ export function trackOf(item) {
   return t.title ? t : null;
 }
 
-export const tid = (t) => t.urn || String(t.id);
-export const pid = (p) => p.urn || String(p.id);
+/** Library and selection items wrap the playlist; system playlists (mixes, stations) included. */
+export function playlistOf(item) {
+  const p = item?.playlist ?? item?.system_playlist ?? item;
+  if (!p || typeof p !== "object") return null;
+  return p.kind === "playlist" || p.kind === "system-playlist" ? p : null;
+}
+
+export const tid = (t) => String(t.id);
+/** System playlists are addressed by urn, ordinary ones by numeric id. */
+export const pid = (p) => (p.kind === "system-playlist" ? String(p.urn) : String(p.id));
 
 export function art(obj, size = "t500x500") {
-  const u = obj?.artwork_url || obj?.user?.avatar_url || obj?.avatar_url;
+  const u = obj?.artwork_url || obj?.calculated_artwork_url || obj?.user?.avatar_url || obj?.avatar_url;
   return u ? u.replace("-large", "-" + size) : "";
 }
 
 export function playable(t) {
-  return t.streamable !== false && t.access !== "blocked";
+  return t.policy !== "BLOCK" && t.streamable !== false;
 }
 
 export function fmtTime(sec) {
@@ -51,6 +59,7 @@ const compact = new Intl.NumberFormat("ru", { notation: "compact", maximumFracti
 export const fmtCount = (n) => (n == null ? "" : compact.format(n));
 
 export function plural(n, [one, few, many]) {
+  if (n >= 1000) return many;   // shown shortened: "463,3 тыс. подписчиков"
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
@@ -62,14 +71,13 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 /** Plain-language messages for backend error codes. */
 export function explain(code) {
   const map = {
-    no_keys: "Сначала добавьте ключи приложения SoundCloud: инструкция ниже.",
-    port_busy: "Порт 8976 занят другой программой. Закройте её и войдите ещё раз.",
-    timeout: "Браузер не ответил за 5 минут. Нажмите «Войти через браузер» ещё раз.",
-    denied: "Вход отменён в браузере.",
-    state_mismatch: "Ответ браузера не прошёл проверку. Войдите ещё раз.",
-    token_rejected: "SoundCloud не принял ключи. Проверьте Client ID, Client Secret и адрес возврата.",
+    no_browser: "Не нашёл на компьютере Chrome, Firefox, Edge или другой браузер. Установите любой и войдите снова.",
+    browser_closed: "Окно браузера закрыли до входа. Нажмите «Войти через браузер» ещё раз.",
+    cancelled: "Вход отменён.",
+    timeout: "Вход занял больше 15 минут. Нажмите «Войти через браузер» ещё раз.",
+    no_client_id: "Не удалось связаться с сайтом SoundCloud. Проверьте интернет.",
     network: "Нет соединения с SoundCloud. Проверьте интернет.",
-    browser_failed: "Не удалось открыть браузер по умолчанию.",
+    browser_failed: "Не удалось открыть браузер. Закройте его окна входа SoundClaude и попробуйте снова.",
     session_expired: "Сессия истекла. Войдите снова.",
     not_logged_in: "Войдите в аккаунт.",
     no_stream: "Этот трек нельзя воспроизвести.",
