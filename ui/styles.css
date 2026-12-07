@@ -314,6 +314,13 @@ body.paused .eq i { animation-play-state: paused; }
 .pulse i { width: 4px; height: 100%; border-radius: 2px; background: var(--signal); animation: eq .7s var(--ease-io) infinite alternate; }
 .pulse i:nth-child(2) { animation-delay: -.2s; } .pulse i:nth-child(3) { animation-delay: -.45s; }
 .pulse i:nth-child(4) { animation-delay: -.1s; } .pulse i:nth-child(5) { animation-delay: -.55s; }
+.browser-pick { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.browser-pick-label { color: var(--muted); font-size: 14px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { height: 32px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.55); color: var(--text); font-size: 13.5px; font-weight: 500; transition: background-color .2s, color .2s, transform .4s var(--spring); }
+.chip:hover { background: var(--raised); }
+.chip:active { transform: scale(.94); }
+.chip[aria-checked="true"] { background: var(--ink); color: #fff; }
 .login-error { margin: 16px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--raised); color: var(--ink); border-left: 3px solid var(--signal); }
 .keys { margin-top: 28px; }
 .keys summary { cursor: pointer; color: var(--muted); font-weight: 500; list-style: none; display: inline-flex; align-items: center; gap: 8px; }

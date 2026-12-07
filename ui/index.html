@@ -43,7 +43,7 @@
       <div class="login-body">
         <h1 class="login-title">Ваш SoundCloud в&nbsp;отдельном окне</h1>
         <div class="login-side">
-          <p class="login-lead">Вход проходит в браузере, которым вы пользуетесь каждый день. Пароль приложение не видит.</p>
+          <p class="login-lead">Войдите через Google, Apple или почту в своём обычном браузере, как на сайте. Пароль приложение не видит.</p>
           <div class="login-actions">
             <button id="login-btn" class="btn btn-signal" type="button">
               <span class="btn-label">Войти через браузер</span>
@@ -53,6 +53,10 @@
               <span>Подтвердите вход в открывшемся браузере</span>
               <button id="login-cancel" class="link" type="button">Отменить</button>
             </div>
+          </div>
+          <div class="browser-pick" hidden>
+            <span class="browser-pick-label" id="bp-label">Открыть вход в</span>
+            <div class="chips" role="radiogroup" aria-labelledby="bp-label"></div>
           </div>
           <p class="login-error" role="alert" hidden></p>
 

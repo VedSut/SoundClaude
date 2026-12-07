@@ -39,13 +39,25 @@ fn save_keys(sc: State<'_, Sc>, client_id: String, client_secret: String) -> Res
 }
 
 #[tauri::command]
-async fn login(app: AppHandle, sc: State<'_, Sc>) -> Result<Value, String> {
+fn browsers() -> Vec<auth::Browser> {
+    auth::browsers()
+}
+
+/// `browser`: an id from `browsers()`, or None for the system default.
+#[tauri::command]
+async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Result<Value, String> {
     let opener = app.clone();
-    auth::login(&sc, move |url| {
-        opener
+    let chosen = browser.and_then(|id| auth::browsers().into_iter().find(|b| b.id == id));
+    auth::login(&sc, move |url| match chosen {
+        Some(b) => std::process::Command::new(&b.path)
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "browser_failed".to_string()),
+        None => opener
             .opener()
             .open_url(url, None::<&str>)
-            .map_err(|_| "browser_failed".to_string())
+            .map_err(|_| "browser_failed".to_string()),
     })
     .await?;
     if let Some(w) = app.get_webview_window("main") {
@@ -117,6 +129,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             status,
             save_keys,
+            browsers,
             login,
             cancel_login,
             logout,

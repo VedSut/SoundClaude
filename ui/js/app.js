@@ -499,7 +499,7 @@ loginBtn.addEventListener("click", async () => {
   showLoginError("");
   setWaiting(true);
   try {
-    const me = await invoke("login");
+    const me = await invoke("login", { browser: localStorage.getItem("sc.browser") || null });
     setWaiting(false);
     // the sign-in waveform plays itself through as confirmation
     if (!reduceMotion) await sweep(loginWave, 650);
@@ -512,6 +512,21 @@ loginBtn.addEventListener("click", async () => {
   }
 });
 $("#login-cancel").addEventListener("click", () => invoke("cancel_login"));
+
+function renderBrowsers(list) {
+  if (!list?.length) return;
+  const box = $(".browser-pick .chips");
+  let cur = localStorage.getItem("sc.browser") || "";
+  if (cur && !list.some((b) => b.id === cur)) cur = "";
+  const all = [{ id: "", name: "Браузер по умолчанию" }, ...list];
+  box.innerHTML = all.map((b) => `<button type="button" class="chip" role="radio" data-id="${esc(b.id)}" aria-checked="${b.id === cur}">${esc(b.name)}</button>`).join("");
+  box.addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    localStorage.setItem("sc.browser", c.dataset.id);
+    $$(".chip", box).forEach((x) => x.setAttribute("aria-checked", x === c));
+  });
+  $(".browser-pick").hidden = false;
+}
 
 function sweep(wave, ms) {
   return new Promise((res) => {
@@ -596,6 +611,7 @@ async function boot() {
   showSignedInChrome(!!me);
   if (me) signedIn(me);
 
+  invoke("browsers").then(renderBrowsers).catch(() => {});
   syncPlayButtons();
   const peaks = signaturePeaks(loginWave.count);
   loginWave.setPeaks(peaks, false);

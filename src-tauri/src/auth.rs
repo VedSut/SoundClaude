@@ -13,6 +13,53 @@ use tokio::sync::oneshot;
 pub const PORT: u16 = 8976;
 const AUTHORIZE_URL: &str = "https://secure.soundcloud.com/authorize";
 
+#[derive(serde::Serialize, Clone)]
+pub struct Browser {
+    pub id: &'static str,
+    pub name: &'static str,
+    #[serde(skip)]
+    pub path: std::path::PathBuf,
+}
+
+/// Browsers installed on this PC, so sign-in can open in the one the user
+/// is already signed in to Google with.
+pub fn browsers() -> Vec<Browser> {
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let (pf, pf86, local) = (env("ProgramFiles"), env("ProgramFiles(x86)"), env("LOCALAPPDATA"));
+    let candidates: [(&str, &str, Vec<String>); 7] = [
+        ("chrome", "Chrome", vec![
+            format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
+            format!(r"{pf86}\Google\Chrome\Application\chrome.exe"),
+            format!(r"{local}\Google\Chrome\Application\chrome.exe"),
+        ]),
+        ("firefox", "Firefox", vec![
+            format!(r"{pf}\Mozilla Firefox\firefox.exe"),
+            format!(r"{pf86}\Mozilla Firefox\firefox.exe"),
+        ]),
+        ("edge", "Edge", vec![
+            format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
+            format!(r"{pf}\Microsoft\Edge\Application\msedge.exe"),
+        ]),
+        ("yandex", "Яндекс Браузер", vec![format!(r"{local}\Yandex\YandexBrowser\Application\browser.exe")]),
+        ("opera", "Opera", vec![format!(r"{local}\Programs\Opera\opera.exe")]),
+        ("operagx", "Opera GX", vec![format!(r"{local}\Programs\Opera GX\opera.exe")]),
+        ("brave", "Brave", vec![
+            format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            format!(r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ]),
+    ];
+    candidates
+        .into_iter()
+        .filter_map(|(id, name, paths)| {
+            paths
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .find(|p| p.is_file())
+                .map(|path| Browser { id, name, path })
+        })
+        .collect()
+}
+
 pub fn redirect_uri() -> String {
     format!("http://127.0.0.1:{PORT}/callback")
 }
