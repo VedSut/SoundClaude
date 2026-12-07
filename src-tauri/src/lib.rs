@@ -281,6 +281,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Starting SoundClaude again (Start menu, shortcut, autostart) brings the
+        // running one back from the tray instead of opening a second player.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| restore_from_tray(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .setup(|app| {
@@ -301,14 +304,14 @@ pub fn run() {
             });
             Ok(())
         })
-        // Closing hides to the tray; with that off, closing the big window quits
-        // (even while the hidden mini window exists).
+        // Closing hides to the tray; with that off, closing any window quits.
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = w.hide();
-                } else if w.label() == "main" {
+                } else {
+                    // the other window is hidden: closing either one quits
                     w.app_handle().exit(0);
                 }
             }

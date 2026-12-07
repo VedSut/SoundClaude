@@ -125,20 +125,44 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
 
     let (tx, mut rx) = oneshot::channel::<()>();
     *sc.cancel_login.lock().unwrap() = Some(tx);
-    let result = run(&b, &sc.dir, &mut rx).await;
+    let result = run(sc, &b, &sc.dir, &mut rx).await;
     sc.cancel_login.lock().unwrap().take();
     let token = result?;
     sc.set_session(Some(Session { oauth_token: token })).await
 }
 
-async fn run(b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<()>) -> Result<String, String> {
-    let read = |b: &Browser| match b.kind {
-        Kind::Firefox => firefox_token(tmp_base),
-        Kind::Chromium => chromium_token(b, tmp_base),
-    };
-    // Already signed in there? Pick it up immediately.
-    if let Some(t) = read(b) {
-        return Ok(t);
+/// What a browser profile holds for soundcloud.com.
+enum Found {
+    Token(String),
+    Nothing,
+    /// The cookie is there but cannot be read: the file is locked, or it is
+    /// encrypted in a way only the browser itself can undo (Chrome app-bound).
+    Unreadable(&'static str),
+}
+
+async fn read_profile(b: &Browser, tmp_base: &Path) -> Found {
+    let (b, tmp) = (b.clone(), tmp_base.to_path_buf());
+    // file copies and SQLite: off the async runtime
+    tokio::task::spawn_blocking(move || match b.kind {
+        Kind::Firefox => firefox_token(&tmp).map_or(Found::Nothing, Found::Token),
+        Kind::Chromium => chromium_token(&b, &tmp),
+    })
+    .await
+    .unwrap_or(Found::Nothing)
+}
+
+async fn run(sc: &Sc, b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<()>) -> Result<String, String> {
+    // Already signed in there with a working session? Pick it up immediately.
+    let mut rejected: Option<String> = None;
+    match read_profile(b, tmp_base).await {
+        Found::Token(t) => {
+            if sc.token_works(&t).await? {
+                return Ok(t);
+            }
+            rejected = Some(t); // stale cookie: wait for a new one
+        }
+        Found::Unreadable(why) => return Err(why.into()),
+        Found::Nothing => {}
     }
     // Open SoundCloud in their normal browser and wait for the session.
     Command::new(&b.path)
@@ -147,10 +171,24 @@ async fn run(b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<()>) -> Re
         .map_err(|_| "browser_failed")?;
 
     let started = Instant::now();
+    let mut unreadable = 0;
     loop {
         tokio::time::sleep(Duration::from_millis(1000)).await;
-        if let Some(t) = read(b) {
-            return Ok(t);
+        match read_profile(b, tmp_base).await {
+            Found::Token(t) if rejected.as_deref() != Some(t.as_str()) => {
+                if sc.token_works(&t).await.unwrap_or(true) {
+                    return Ok(t);
+                }
+                rejected = Some(t);
+            }
+            // a lock can be momentary; a cookie that stays unreadable will not change
+            Found::Unreadable(why) => {
+                unreadable += 1;
+                if unreadable >= 5 {
+                    return Err(why.into());
+                }
+            }
+            _ => unreadable = 0,
         }
         if cancelled(rx) {
             return Err("cancelled".into());
@@ -267,42 +305,55 @@ fn firefox_default_profile() -> Option<PathBuf> {
 
 // ------------------------------------------------------------------ Chromium
 
-fn chromium_token(b: &Browser, tmp_base: &Path) -> Option<String> {
+fn chromium_token(b: &Browser, tmp_base: &Path) -> Found {
     // Local State holds the AES key (DPAPI-wrapped). For Opera it sits in the
     // profile root; for others in the User Data root.
-    let key = chromium_key(&b.data).or_else(|| chromium_key(b.data.parent()?))?;
-
+    let Some(key) = chromium_key(&b.data).or_else(|| b.data.parent().and_then(chromium_key)) else {
+        return Found::Nothing;
+    };
+    let mut result = Found::Nothing;
     // The cookie db is under the default profile, or the data dir itself (Opera).
-    let roots = [
-        b.data.join("Default"),
-        b.data.clone(),
-        b.data.join("Profile 1"),
-    ];
-    for root in roots {
+    for root in [b.data.join("Default"), b.data.clone(), b.data.join("Profile 1")] {
         let db = {
             let net = root.join("Network").join("Cookies");
             if net.exists() { net } else { root.join("Cookies") }
         };
-        let Some(copy) = copy_db(&db, &tmp_base.join("tmp-cr")) else { continue };
-        let blob: Option<Vec<u8>> = (|| {
+        if !db.exists() {
+            continue;
+        }
+        let scratch = tmp_base.join("tmp-cr");
+        let Some(copy) = copy_db(&db, &scratch) else {
+            result = Found::Unreadable("cookies_locked");
+            continue;
+        };
+        let row: Option<(Vec<u8>, i64)> = (|| {
             let conn = rusqlite::Connection::open(&copy).ok()?;
-            conn.query_row(
-                "SELECT encrypted_value FROM cookies WHERE name='oauth_token' AND host_key LIKE '%soundcloud.com' ORDER BY length(encrypted_value) DESC LIMIT 1",
-                [],
-                |r| r.get::<_, Vec<u8>>(0),
-            )
-            .ok()
+            // DB version 24+ (Chrome/Edge 130+) puts SHA-256(host) before the value.
+            let version: i64 = conn
+                .query_row("SELECT value FROM meta WHERE key='version'", [], |r| r.get::<_, String>(0))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let blob = conn
+                .query_row(
+                    "SELECT encrypted_value FROM cookies WHERE name='oauth_token' AND host_key LIKE '%soundcloud.com' ORDER BY expires_utc DESC LIMIT 1",
+                    [],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .ok()?;
+            Some((blob, version))
         })();
-        let _ = std::fs::remove_dir_all(tmp_base.join("tmp-cr"));
-        if let Some(v) = blob {
-            if let Some(t) = decrypt_cookie(&v, &key) {
-                if !t.is_empty() {
-                    return Some(t);
-                }
-            }
+        let _ = std::fs::remove_dir_all(&scratch);
+        let Some((blob, version)) = row else { continue };
+        if blob.is_empty() {
+            continue;
+        }
+        match decrypt_cookie(&blob, &key, version >= 24) {
+            Some(t) if !t.is_empty() => return Found::Token(t),
+            _ => result = Found::Unreadable("cookie_unreadable"),
         }
     }
-    None
+    result
 }
 
 fn chromium_key(user_data: &Path) -> Option<Vec<u8>> {
@@ -316,7 +367,7 @@ fn chromium_key(user_data: &Path) -> Option<Vec<u8>> {
     dpapi_unprotect(&raw.split_off(5))
 }
 
-fn decrypt_cookie(value: &[u8], key: &[u8]) -> Option<String> {
+fn decrypt_cookie(value: &[u8], key: &[u8], hashed_host: bool) -> Option<String> {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     if value.len() > 3 && (&value[..3] == b"v10" || &value[..3] == b"v11") {
@@ -326,12 +377,16 @@ fn decrypt_cookie(value: &[u8], key: &[u8]) -> Option<String> {
         let cipher = Aes256Gcm::new_from_slice(key).ok()?;
         let nonce = Nonce::from_slice(&value[3..15]);
         let mut plain = cipher.decrypt(nonce, &value[15..]).ok()?;
-        // App-bound (v20) prepends a 32-byte header; v10/v11 do not. Trim if it
-        // clearly is not printable text at the start.
-        if plain.len() > 32 && !plain[..1].iter().all(|b| b.is_ascii_graphic()) {
+        if hashed_host {
+            if plain.len() < 32 {
+                return None;
+            }
             plain.drain(..32);
         }
         String::from_utf8(plain).ok()
+    } else if value.len() > 3 && &value[..3] == b"v20" {
+        // App-bound: only the browser's own elevated service holds this key.
+        None
     } else {
         // Legacy: the value is DPAPI-protected directly.
         let out = dpapi_unprotect(value)?;

@@ -56,9 +56,17 @@ export class Player extends EventTarget {
   get progress() { const d = this.duration; return d ? this.time / d : 0; }
 
   async playList(list, i, seek = null) {
+    this.source = list;           // the page's live array: it can grow while playing
     this.queue = list.slice();
     this.history = [];
     await this.playIndex(i, seek);
+  }
+
+  /** A list that is playing got more tracks (infinite scroll): extend the queue. */
+  extend(list, more) {
+    if (list !== this.source || !more.length) return;
+    this.queue.push(...more);
+    this.emit("queue");
   }
 
   /** Start a list at a random playable track with shuffle on. */

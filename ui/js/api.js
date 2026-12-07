@@ -58,8 +58,13 @@ export function fmtTime(sec) {
 const compact = new Intl.NumberFormat("ru", { notation: "compact", maximumFractionDigits: 1 });
 export const fmtCount = (n) => (n == null ? "" : compact.format(n));
 
+/** "7,6 млн прослушиваний", "3 лайка": a shortened number takes the genitive plural. */
+export function countWord(n, forms, withNumber = true) {
+  const word = n >= 1000 ? forms[2] : plural(n, forms);
+  return withNumber ? `${fmtCount(n)} ${word}` : word;
+}
+
 export function plural(n, [one, few, many]) {
-  if (n >= 1000) return many;   // shown shortened: "463,3 тыс. подписчиков"
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
@@ -79,6 +84,8 @@ export function explain(code) {
     network: "Нет соединения с SoundCloud. Проверьте интернет.",
     browser_failed: "Не удалось открыть браузер. Закройте его окна входа SoundClaude и попробуйте снова.",
     session_expired: "Сессия истекла. Войдите снова.",
+    cookie_unreadable: "Этот браузер шифрует вход так, что другие программы не могут его прочитать (так делают новые версии Chrome). Войдите на soundcloud.com в Firefox или Edge и выберите его.",
+    cookies_locked: "Браузер не даёт прочитать свои файлы. Закройте его полностью и нажмите «Войти через браузер» ещё раз, или выберите Firefox.",
     not_logged_in: "Войдите в аккаунт.",
     no_stream: "Этот трек нельзя воспроизвести.",
     no_hls: "Этот формат потока не поддерживается.",

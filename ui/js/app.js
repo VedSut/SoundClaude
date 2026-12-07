@@ -1,4 +1,4 @@
-import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, esc, explain } from "./api.js";
+import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, countWord, esc, explain } from "./api.js";
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
 import { playIntro } from "./intro.js";
@@ -253,6 +253,7 @@ function mountTrackList(container, first, token) {
       const more = p.items.map(trackOf).filter(Boolean);
       const start = tracks.length;
       tracks.push(...more);
+      player.extend(tracks, more);
       ul.insertAdjacentHTML("beforeend", trackRows(more, id, start));
       next = p.next;
     } catch { next = null; }
@@ -306,7 +307,7 @@ function userCards(list) {
     <a class="pl round" href="#/user/${esc(u.id)}">
       <span class="pl-cover"><img class="pl-art" loading="lazy" src="${esc((u.avatar_url || "").replace("-large", "-t300x300"))}" alt=""></span>
       <span class="pl-title">${esc(u.username)}</span>
-      <span class="pl-sub">${u.followers_count != null ? fmtCount(u.followers_count) + " " + plural(u.followers_count, ["подписчик", "подписчика", "подписчиков"]) : ""}</span>
+      <span class="pl-sub">${u.followers_count != null ? countWord(u.followers_count, ["подписчик", "подписчика", "подписчиков"]) : ""}</span>
     </a>`).join("");
 }
 
@@ -559,8 +560,8 @@ async function renderUser(r, token) {
         <div>${title(u.username)}</div>
       </div>
       <p class="stats">
-        ${u.followers_count != null ? `<span><b>${fmtCount(u.followers_count)}</b> ${plural(u.followers_count, ["подписчик", "подписчика", "подписчиков"])}</span>` : ""}
-        ${u.track_count ? `<span><b>${fmtCount(u.track_count)}</b> ${plural(u.track_count, ["трек", "трека", "треков"])}</span>` : ""}
+        ${u.followers_count != null ? `<span><b>${fmtCount(u.followers_count)}</b> ${countWord(u.followers_count, ["подписчик", "подписчика", "подписчиков"], false)}</span>` : ""}
+        ${u.track_count ? `<span><b>${fmtCount(u.track_count)}</b> ${countWord(u.track_count, ["трек", "трека", "треков"], false)}</span>` : ""}
         ${place ? `<span>${esc(place)}</span>` : ""}
       </p>
       <div class="head-actions">
@@ -800,6 +801,7 @@ function syncModes() {
   renderRail();
 }
 player.addEventListener("modes", syncModes);
+player.addEventListener("queue", () => renderRail());
 
 const rail = $(".rail");
 function syncRail() {
@@ -849,8 +851,8 @@ player.addEventListener("track", async (e) => {
   $(".stage-artist").dataset.user = t.user?.id || "";
   const likes = t.likes_count ?? t.favoritings_count;
   $(".stage-stats").innerHTML = [
-    t.playback_count != null ? `<span>${fmtCount(t.playback_count)} ${plural(t.playback_count, ["прослушивание", "прослушивания", "прослушиваний"])}</span>` : "",
-    likes != null ? `<span>${fmtCount(likes)} ${plural(likes, ["лайк", "лайка", "лайков"])}</span>` : "",
+    t.playback_count != null ? `<span>${countWord(t.playback_count, ["прослушивание", "прослушивания", "прослушиваний"])}</span>` : "",
+    likes != null ? `<span>${countWord(likes, ["лайк", "лайка", "лайков"])}</span>` : "",
     t.genre ? `<span>${esc(t.genre)}</span>` : "",
   ].join("");
   $$(".time.dur").forEach((el) => { el.textContent = fmtTime((t.duration || 0) / 1000); });

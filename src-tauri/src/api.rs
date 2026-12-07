@@ -29,6 +29,9 @@ pub struct Sc {
     pub http: reqwest::Client,
     pub session: tokio::sync::Mutex<Option<Session>>,
     client_id: tokio::sync::Mutex<Option<String>>,
+    /// Held only while the client id is re-read from soundcloud.com, so other
+    /// requests keep using the current id meanwhile.
+    cid_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
     pub cancel_login: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -53,6 +56,7 @@ impl Sc {
             http,
             session: tokio::sync::Mutex::new(session),
             client_id: tokio::sync::Mutex::new(cached.map(|c| c.client_id).filter(|c| !c.is_empty())),
+            cid_refresh: tokio::sync::Mutex::new(None),
             cancel_login: Mutex::new(None),
         }
     }
@@ -71,14 +75,72 @@ impl Sc {
         Ok(())
     }
 
-    /// The public client id of the soundcloud.com web app, read from its scripts.
-    async fn client_id(&self, refresh: bool) -> Result<String, String> {
-        let mut guard = self.client_id.lock().await;
-        if !refresh {
-            if let Some(id) = guard.as_ref() {
+    /// Signs out only if the stored session is still `token`: a request that
+    /// started with an old token must not wipe a newer sign-in.
+    async fn clear_session_if(&self, token: &str) {
+        let mut guard = self.session.lock().await;
+        if guard.as_ref().is_some_and(|s| s.oauth_token == token) {
+            store::remove(&self.dir.join("session.json"));
+            *guard = None;
+        }
+    }
+
+    /// The public client id of the soundcloud.com web app. With `stale`, the
+    /// caller saw that id rejected: read a fresh one (at most once a minute).
+    async fn client_id(&self, stale: Option<&str>) -> Result<String, String> {
+        let current = self.client_id.lock().await.clone();
+        if let Some(id) = &current {
+            if stale != Some(id.as_str()) {
                 return Ok(id.clone());
             }
         }
+        let mut last = self.cid_refresh.lock().await;
+        let current = self.client_id.lock().await.clone();
+        if let Some(id) = &current {
+            let recent = last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60));
+            if stale != Some(id.as_str()) || recent {
+                return Ok(id.clone());
+            }
+        }
+        *last = Some(std::time::Instant::now());
+        let id = self.scrape_client_id().await?;
+        let _ = store::save(&self.dir.join("client.json"), &Cached { client_id: id.clone() });
+        *self.client_id.lock().await = Some(id.clone());
+        Ok(id)
+    }
+
+    /// Does SoundCloud accept this session? Ok(false) only on a clear 401
+    /// with a working client id.
+    pub async fn token_works(&self, token: &str) -> Result<bool, String> {
+        let mut cid = self.client_id(None).await?;
+        for attempt in 0..2 {
+            let mut url = url::Url::parse(&format!("{API}/me")).map_err(|_| "bad_path")?;
+            set_params(&mut url, [("client_id", cid.as_str())]);
+            let res = self
+                .http
+                .get(url)
+                .header(header::AUTHORIZATION, format!("OAuth {token}"))
+                .header(header::ORIGIN, "https://soundcloud.com")
+                .send()
+                .await
+                .map_err(|_| "network")?;
+            match res.status() {
+                s if s.is_success() => return Ok(true),
+                StatusCode::UNAUTHORIZED if attempt == 0 => {
+                    let fresh = self.client_id(Some(&cid)).await?;
+                    if fresh == cid {
+                        return Ok(false);
+                    }
+                    cid = fresh;
+                }
+                StatusCode::UNAUTHORIZED => return Ok(false),
+                s => return Err(format!("http_{}", s.as_u16())),
+            }
+        }
+        Ok(false)
+    }
+
+    async fn scrape_client_id(&self) -> Result<String, String> {
         let html = self
             .http
             .get("https://soundcloud.com/")
@@ -102,8 +164,6 @@ impl Sc {
             let Ok(res) = self.http.get(&src).send().await else { continue };
             let Ok(js) = res.text().await else { continue };
             if let Some(id) = find_client_id(&js) {
-                let _ = store::save(&self.dir.join("client.json"), &Cached { client_id: id.clone() });
-                *guard = Some(id.clone());
                 return Ok(id);
             }
         }
@@ -128,13 +188,14 @@ impl Sc {
         Ok(url)
     }
 
-    /// Authorised request. A rejected client id is refreshed once; a
-    /// rejected session signs the user out.
+    /// Authorised request. A 401 first gets a fresh client id; if the id was
+    /// fine, the session was rejected and the user is signed out. A 403 is an
+    /// ordinary answer (private, geo-blocked) and is returned as is.
     async fn send(&self, method: Method, mut url: url::Url) -> Result<reqwest::Response, String> {
         let token = self.session.lock().await.as_ref().map(|s| s.oauth_token.clone());
-        let mut refreshed = false;
+        let mut cid = self.client_id(None).await?;
+        let mut retried = false;
         loop {
-            let cid = self.client_id(refreshed).await?;
             set_params(&mut url, [("client_id", cid.as_str())]);
             let mut req = self
                 .http
@@ -146,13 +207,19 @@ impl Sc {
                 req = req.header(header::AUTHORIZATION, format!("OAuth {t}"));
             }
             let res = req.send().await.map_err(|_| "network")?;
-            let status = res.status();
-            if (status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN) && !refreshed {
-                refreshed = true;
-                continue;
+            if res.status() != StatusCode::UNAUTHORIZED {
+                return Ok(res);
             }
-            if status == StatusCode::UNAUTHORIZED && token.is_some() {
-                self.set_session(None).await?;
+            if !retried {
+                retried = true;
+                match self.client_id(Some(&cid)).await {
+                    Ok(fresh) if fresh != cid => { cid = fresh; continue; }
+                    Ok(_) => {}                // the id is fine: the session is not
+                    Err(_) => return Ok(res),  // cannot tell; do not sign out
+                }
+            }
+            if let Some(t) = &token {
+                self.clear_session_if(t).await;
                 return Err("session_expired".into());
             }
             return Ok(res);
