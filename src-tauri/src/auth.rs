@@ -42,6 +42,20 @@ fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// Known install paths plus the one the browser registered in
+/// `App Paths` (HKCU, then HKLM), which covers custom install folders.
+fn with_registered(exe: &str, mut paths: Vec<String>) -> Vec<String> {
+    use winreg::{enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}, RegKey};
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let key = RegKey::predef(root)
+            .open_subkey(format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"));
+        if let Ok(v) = key.and_then(|k| k.get_value::<String, _>("")) {
+            paths.push(v.trim_matches('"').to_string());
+        }
+    }
+    paths
+}
+
 /// Browsers installed on this PC that we can read a session from.
 pub fn browsers() -> Vec<Browser> {
     let (pf, pf86, local, appdata) =
@@ -49,17 +63,22 @@ pub fn browsers() -> Vec<Browser> {
     let ff_base = PathBuf::from(&appdata).join("Mozilla").join("Firefox");
     let defs: [(&str, &str, Kind, Vec<String>, PathBuf); 7] = [
         ("chrome", "Chrome", Kind::Chromium,
-            vec![format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
+            with_registered("chrome.exe", vec![format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
                  format!(r"{pf86}\Google\Chrome\Application\chrome.exe"),
-                 format!(r"{local}\Google\Chrome\Application\chrome.exe")],
+                 format!(r"{local}\Google\Chrome\Application\chrome.exe")]),
             PathBuf::from(format!(r"{local}\Google\Chrome\User Data"))),
         ("firefox", "Firefox", Kind::Firefox,
-            vec![format!(r"{pf}\Mozilla Firefox\firefox.exe"),
-                 format!(r"{pf86}\Mozilla Firefox\firefox.exe")],
+            // also per-user installs, the Microsoft Store version (its app alias)
+            // and wherever the installer registered itself
+            with_registered("firefox.exe", vec![format!(r"{pf}\Mozilla Firefox\firefox.exe"),
+                 format!(r"{pf86}\Mozilla Firefox\firefox.exe"),
+                 format!(r"{local}\Mozilla Firefox\firefox.exe"),
+                 format!(r"{local}\Programs\Mozilla Firefox\firefox.exe"),
+                 format!(r"{local}\Microsoft\WindowsApps\firefox.exe")]),
             ff_base.clone()),
         ("edge", "Edge", Kind::Chromium,
-            vec![format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
-                 format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")],
+            with_registered("msedge.exe", vec![format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
+                 format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")]),
             PathBuf::from(format!(r"{local}\Microsoft\Edge\User Data"))),
         ("yandex", "Яндекс Браузер", Kind::Chromium,
             vec![format!(r"{local}\Yandex\YandexBrowser\Application\browser.exe")],
@@ -71,8 +90,8 @@ pub fn browsers() -> Vec<Browser> {
             vec![format!(r"{local}\Programs\Opera GX\opera.exe")],
             PathBuf::from(format!(r"{appdata}\Opera Software\Opera GX Stable"))),
         ("brave", "Brave", Kind::Chromium,
-            vec![format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
-                 format!(r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe")],
+            with_registered("brave.exe", vec![format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+                 format!(r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe")]),
             PathBuf::from(format!(r"{local}\BraveSoftware\Brave-Browser\User Data"))),
     ];
     defs.into_iter()
@@ -80,7 +99,8 @@ pub fn browsers() -> Vec<Browser> {
             paths
                 .into_iter()
                 .map(PathBuf::from)
-                .find(|p| p.is_file())
+                // a Store app alias is a reparse point: is_file() cannot follow it
+                .find(|p| p.is_file() || std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
                 .map(|path| Browser { id, name, path, kind, data })
         })
         .collect()
@@ -273,7 +293,24 @@ fn firefox_token(tmp_base: &Path) -> Option<String> {
 
 /// The Firefox profile currently in use, from profiles.ini.
 fn firefox_default_profile() -> Option<PathBuf> {
-    let base = PathBuf::from(env("APPDATA")).join("Mozilla").join("Firefox");
+    firefox_bases().into_iter().find_map(|base| firefox_profile_in(&base))
+}
+
+/// Where Firefox keeps profiles.ini: %APPDATA%, or for the Microsoft Store
+/// version its package's redirected AppData.
+fn firefox_bases() -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from(env("APPDATA")).join("Mozilla").join("Firefox")];
+    if let Ok(dir) = std::fs::read_dir(PathBuf::from(env("LOCALAPPDATA")).join("Packages")) {
+        for e in dir.flatten() {
+            if e.file_name().to_string_lossy().starts_with("Mozilla.Firefox") {
+                out.push(e.path().join(r"LocalCache\Roaming\Mozilla\Firefox"));
+            }
+        }
+    }
+    out
+}
+
+fn firefox_profile_in(base: &Path) -> Option<PathBuf> {
     let ini = std::fs::read_to_string(base.join("profiles.ini")).ok()?;
 
     let mut section = String::new();

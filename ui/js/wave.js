@@ -1,7 +1,10 @@
 // Waveform renderer: rounded bars on a canvas, each bar driven by a spring
 // so new data, hover and seeking all move physically instead of snapping.
 
-export const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Motion follows the app's own "Сдержанные анимации" setting only. Windows'
+// "Show animations" switch is often turned off by PC tune-up tools for speed,
+// and following it left the app with no animation at all.
+export const reduceMotion = () => localStorage.getItem("sc.calm") === "1";
 
 // Deterministic "song-shaped" peaks used by the intro and the sign-in screen.
 export function signaturePeaks(n) {
@@ -75,7 +78,7 @@ export class Wave {
   /** Set raw peaks (any length, 0..1). `animate` springs bars in left to right. */
   setPeaks(peaks, animate = true) {
     this.source = peaks && peaks.length ? peaks : null;
-    this.fit(animate && !reduceMotion);
+    this.fit(animate && !reduceMotion());
   }
 
   fit(animate) {
@@ -129,7 +132,7 @@ export class Wave {
       this.progress = p;
       this.onSeek && this.onSeek(p);
       // a seek sends a small ripple outward from the click point
-      if (!reduceMotion) {
+      if (!reduceMotion()) {
         const i0 = Math.round(p * (this.springs.length - 1));
         this.springs.forEach((s, i) => { const d = Math.abs(i - i0); if (d < 14) s.v -= (14 - d) * 0.18 * s.t; });
       }
@@ -142,7 +145,7 @@ export class Wave {
   updateLift() {
     const n = this.lift.length;
     this.lift.forEach((s, i) => {
-      if (this.hover < 0 || reduceMotion) { s.t = 0; return; }
+      if (this.hover < 0 || reduceMotion()) { s.t = 0; return; }
       const d = Math.abs(i / (n - 1) - this.hover) * n;
       s.t = d < 10 ? Math.cos((d / 10) * Math.PI / 2) * 0.14 : 0;
     });

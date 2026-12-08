@@ -41,7 +41,7 @@ export function playIntro(o) {
     if (o.target) o.target.style.visibility = "";
   };
 
-  if (reduceMotion) {
+  if (reduceMotion()) {
     o.onReveal && o.onReveal();
     finish();
     return Promise.resolve();

@@ -35,7 +35,7 @@ const pref = {
   get intro() { return localStorage.getItem("sc.intro") !== "0"; },
   set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
 };
-const calm = () => reduceMotion || pref.calm;
+const calm = () => pref.calm;
 document.body.classList.toggle("calm", pref.calm);
 
 // ---------------------------------------------------------------- window chrome

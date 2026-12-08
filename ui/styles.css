@@ -474,10 +474,8 @@ body:not(.intro-running) #intro-canvas, body:not(.intro-running) .intro-skip { d
   .t-plays { display: none; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-}
+/* Reduced motion comes from the app's own setting (body.calm, below), not from
+   Windows' animation switch, which tune-up tools turn off for speed. */
 
 /* feed shelves: one row that scrolls sideways */
 .shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 168px; grid-template-columns: none; overflow-x: auto; gap: 20px; padding: 6px 2px 14px; margin: -6px -2px 0; scrollbar-width: thin; scrollbar-color: transparent transparent; scroll-snap-type: x proximity; }

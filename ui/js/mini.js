@@ -6,7 +6,7 @@ import { Wave, reduceMotion } from "./wave.js";
 const T = window.__TAURI__;
 const $ = (s) => document.querySelector(s);
 const card = $(".card");
-const calm = () => reduceMotion || localStorage.getItem("sc.calm") === "1";
+const calm = () => reduceMotion();
 document.body.classList.toggle("calm", localStorage.getItem("sc.calm") === "1");
 
 const PLAY_D = "M8 5.5 L13.2 8.7 L13.2 15.3 L8 18.5 Z M13.2 8.7 L18.5 12 L18.5 12 L13.2 15.3 Z";
