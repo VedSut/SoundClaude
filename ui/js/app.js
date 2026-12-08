@@ -679,6 +679,22 @@ function setRow(id, head, text, on) {
     <button class="switch" type="button" role="switch" id="${id}" aria-checked="${on}"></button></div>`;
 }
 
+// ---------------------------------------------------------------- updates
+// New versions are GitHub releases; the app links to the page with the installer.
+const update = { current: "", info: null, error: "", checked: false };
+window.__TAURI__?.app.getVersion().then((v) => (update.current = v)).catch(() => {});
+function updateHead() { return update.info ? `Вышла версия ${update.info.version}` : "У вас последняя версия"; }
+function updateText() {
+  if (update.error) return "Не удалось проверить: " + update.error;
+  return update.info ? "Скачайте установщик и запустите его: настройки и вход сохранятся." : "SoundClaude сам проверяет обновления при запуске.";
+}
+function openUpdate() { if (update.info) invoke("open_external", { url: update.info.url }).catch((e) => toast(explain(e))); }
+async function checkUpdate(manual) {
+  try { update.info = await invoke("check_update"); update.error = ""; }
+  catch (e) { update.error = explain(e); if (manual) toast(update.error); return; }
+  if (update.info && !manual) toast(`Вышла версия SoundClaude ${update.info.version}. Скачать можно в настройках.`);
+}
+
 function renderSettings() {
   const me = state.me || {};
   view.innerHTML = `
@@ -714,7 +730,12 @@ function renderSettings() {
         ${setRow("s-calm", "Сдержанные анимации", "Без движения букв, вспышек и переходов. Удобно на слабых компьютерах.", pref.calm)}
         ${setRow("s-intro", "Заставка при запуске", "Волна и логотип при каждом открытии окна. Пропускается любой клавишей.", pref.intro)}
       </section>
-      <p class="set-foot">SoundClaude 0.1.0. Музыка и данные — SoundCloud.</p>
+      <section class="set-group">
+        <h2>Обновления</h2>
+        <div class="set-row"><div class="set-text"><b id="upd-head">${esc(updateHead())}</b><span id="upd-text">${esc(updateText())}</span></div>
+          <button class="btn btn-ink" type="button" id="upd-btn">${update.info ? "Скачать" : "Проверить"}</button></div>
+      </section>
+      <p class="set-foot">SoundClaude ${esc(update.current)} · лицензия GPL-3.0. Музыка и данные — SoundCloud.</p>
     </div>`;
   const auto = $("#s-auto");
   auto.disabled = true;
@@ -744,6 +765,16 @@ function renderSettings() {
       const apply = () => { window.scTheme?.set(tp.dataset.themePick); $$("[data-theme-pick]").forEach((b) => b.setAttribute("aria-checked", b === tp)); };
       // the whole window cross-fades between themes
       if (document.startViewTransition && !calm()) document.startViewTransition(apply); else apply();
+      return;
+    }
+    if (e.target.closest("#upd-btn")) {
+      if (update.info) return openUpdate();
+      const b = $("#upd-btn"); b.disabled = true; $("#upd-text").textContent = "Проверяю…";
+      await checkUpdate(true);
+      b.disabled = false;
+      if (!$("#upd-head")) return; // left the page meanwhile
+      $("#upd-head").textContent = updateHead(); $("#upd-text").textContent = updateText();
+      b.textContent = update.info ? "Скачать" : "Проверить";
       return;
     }
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); }
@@ -1035,9 +1066,39 @@ loginBtn.addEventListener("click", async () => {
     setWaiting(false);
     if (e === "cancelled") return;
     showLoginError(explain(e));
+    if (e === "cookie_unreadable" || e === "cookies_locked") showTokenForm(true);
   }
 });
 $("#login-cancel").addEventListener("click", () => invoke("cancel_login"));
+
+// Fallback for browsers whose session other programs cannot read (new Chrome).
+const tokenForm = $("#token-form");
+const tokenToggle = $("#token-toggle");
+function showTokenForm(on) {
+  tokenForm.hidden = !on;
+  tokenToggle.setAttribute("aria-expanded", String(on));
+  if (on) $("#token-input").focus();
+}
+tokenToggle.addEventListener("click", () => showTokenForm(tokenForm.hidden));
+tokenForm.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const input = $("#token-input");
+  const btn = tokenForm.querySelector("button[type=submit]");
+  if (!input.value.trim()) return input.focus();
+  showLoginError("");
+  btn.disabled = true;
+  try {
+    const me = await invoke("login_token", { token: input.value });
+    input.value = "";
+    showTokenForm(false);
+    if (!calm()) await sweep(loginWave, 650);
+    signedIn(me);
+  } catch (e) {
+    showLoginError(explain(e));
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function renderBrowsers(res) {
   const list = res?.list || [];
@@ -1103,6 +1164,7 @@ function signedIn(me) {
     .catch(() => {});
   if (!location.hash || location.hash === "#") history.replaceState(null, "", "#/feed");
   navigate(true);
+  if (!update.checked) { update.checked = true; setTimeout(() => checkUpdate(false), 8000); }
 }
 
 // ---------------------------------------------------------------- boot

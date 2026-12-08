@@ -27,6 +27,7 @@
 - Найденная cookie проверяется запросом `/me` (`Sc::token_works`); отвергнутая — открываем браузер и ждём другую.
 - Нечитаемая cookie (`v20` app-bound, файл заблокирован) → сразу ошибка `cookie_unreadable` / `cookies_locked`, а не 15 минут ожидания. Для БД cookie версии ≥ 24 (Chrome/Edge 130+) перед значением 32 байта SHA-256(host) — отрезаем по версии из таблицы `meta`.
 - Чтение профиля идёт в `spawn_blocking`.
+- **Запасной вход по коду** (2026-12-08, для Chrome `v20`): ссылка «Войти по коду сессии» на экране входа, форма раскрывается сама при `cookie_unreadable`/`cookies_locked`. Команда `login_token` → `auth::login_with_token` (чистит `oauth_token=`/`OAuth `/кавычки, проверяет `/me`). Ошибки `token_bad`, `token_rejected`.
 
 ## API
 Работаем через `api-v2.soundcloud.com` — тот же, что у сайта. Публичный `client_id` веб-приложения достаётся автоматически из скриптов `a-v2.sndcdn.com` (`src-tauri/src/api.rs`, кешируется в `client.json`). **Всё ниже проверено на живом аккаунте 2026-12-07:**
@@ -62,7 +63,9 @@
 - Rust stable MSVC в `~/.cargo/bin` — **не в PATH у Git Bash**, добавлять: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - MSVC 14.52 (VS 18), Node 26. WebView2 уже стоит.
 - Debug: `cd src-tauri && cargo build` → `src-tauri/target/debug/soundclaude.exe`.
-- Релиз/установщик: `npx tauri build` → NSIS в `src-tauri/target/release/bundle/nsis/SoundClaude_<ver>_x64-setup.exe`. **Текущий установщик устарел** (собран до переделки входа) — пересобрать перед выдачей.
+- Релиз/установщик: `npx tauri build` → NSIS в `src-tauri/target/release/bundle/nsis/SoundClaude_<ver>_x64-setup.exe`.
+- **Выпуск версии:** поднять версию в `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` → `npx tauri build` → GitHub Release с тегом `v<ver>` и установщиком. Приложение (`check_update` в `lib.rs`) через 8 с после входа смотрит `api.github.com/repos/VedSut/SoundClaude/releases/latest`, сравнивает тег с `CARGO_PKG_VERSION` и предлагает скачать (тост + раздел «Обновления» в настройках). Автоустановки нет — только ссылка на страницу релиза. `open_external` пускает только soundcloud.com и `github.com/VedSut/SoundClaude/…`.
+- Лицензия: **GPL-3.0-only** (`LICENSE`, выбрана пользователем 2026-12-08, чтобы код не забрали в закрытые проекты).
 - Перед пересборкой/запуском убить процесс: `Stop-Process -Name soundclaude -EA SilentlyContinue`.
 
 ## Как проверять UI (важно)

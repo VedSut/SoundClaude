@@ -415,6 +415,18 @@ body.paused .eq i { animation-play-state: paused; }
 .chip[aria-checked="true"] { background: var(--ink); color: var(--on-ink); }
 .login-note { margin: 18px 0 0; color: var(--muted); font-size: 13.5px; max-width: 42ch; }
 .login-error { margin: 16px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--raised); color: var(--ink); border-left: 3px solid var(--signal); }
+.token-toggle { display: inline-block; margin-top: 18px; font-size: 13.5px; color: var(--muted); }
+.token-form { margin-top: 14px; padding: 16px 18px; border-radius: 16px; background: var(--raised); animation: token-in .45s var(--spring); }
+@keyframes token-in { from { opacity: 0; transform: translateY(-6px); } }
+.token-steps { margin: 0 0 14px; padding-left: 20px; font-size: 13.5px; color: var(--text); display: grid; gap: 6px; }
+.token-row { display: flex; gap: 8px; }
+.token-row input {
+  flex: 1; min-width: 0; height: 44px; padding: 0 14px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: var(--glass); outline: 0; font-size: 14px;
+  transition: border-color .2s;
+}
+.token-row input:focus { border-color: var(--ink); }
+.token-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
 
 /* ---------- Toast ---------- */
 .toast {

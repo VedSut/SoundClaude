@@ -61,6 +61,19 @@
           </div>
           <p class="login-note">Приложению не нужны ключи и регистрация. Оно читает только вашу сессию SoundCloud из этого окна.</p>
           <p class="login-error" role="alert" hidden></p>
+          <button id="token-toggle" class="link token-toggle" type="button" aria-expanded="false" aria-controls="token-form">Войти по коду сессии</button>
+          <form id="token-form" class="token-form" hidden>
+            <ol class="token-steps">
+              <li>Откройте soundcloud.com в браузере, где вы уже вошли.</li>
+              <li>Нажмите F12, вкладка <b>Application</b> (в Firefox — <b>Хранилище</b>), слева <b>Cookies</b> → soundcloud.com.</li>
+              <li>Скопируйте значение строки <b>oauth_token</b> и вставьте сюда.</li>
+            </ol>
+            <div class="token-row">
+              <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="2-123456-…" aria-label="Код сессии oauth_token">
+              <button class="btn btn-signal" type="submit"><span class="btn-label">Войти</span></button>
+            </div>
+            <p class="token-note">Код даёт доступ к вашему аккаунту. Вставляйте его только сюда и никому не отправляйте.</p>
+          </form>
         </div>
       </div>
     </section>

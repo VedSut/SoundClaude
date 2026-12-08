@@ -21,6 +21,49 @@ static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 const MINI_W: f64 = 460.0;
 const MINI_H: f64 = 152.0;
 
+/// Releases are published on GitHub; the app only checks and links there.
+const REPO_PATH: &str = "/VedSut/SoundClaude/";
+const LATEST_RELEASE: &str = "https://api.github.com/repos/VedSut/SoundClaude/releases/latest";
+
+#[derive(Serialize)]
+struct Update {
+    version: String,
+    url: String,
+}
+
+/// A newer release than this build, if GitHub has one.
+#[tauri::command]
+async fn check_update(sc: State<'_, Sc>) -> Result<Option<Update>, String> {
+    let res = sc
+        .http
+        .get(LATEST_RELEASE)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| "network")?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None); // nothing released yet
+    }
+    if !res.status().is_success() {
+        return Err(format!("http_{}", res.status().as_u16()));
+    }
+    let v: Value = res.json().await.map_err(|_| "network")?;
+    let tag = v["tag_name"].as_str().unwrap_or_default();
+    let url = v["html_url"].as_str().unwrap_or_default();
+    let newer = version_key(tag) > version_key(env!("CARGO_PKG_VERSION"));
+    Ok((newer && url.starts_with("https://github.com/VedSut/SoundClaude/"))
+        .then(|| Update { version: tag.trim_start_matches('v').to_string(), url: url.to_string() }))
+}
+
+/// "v1.2.10" → [1, 2, 10]; anything unparsable counts as 0.
+fn version_key(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches('v')
+        .split(['.', '-', '+'])
+        .take(3)
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
 #[derive(Serialize)]
 struct Status {
     logged_in: bool,
@@ -52,6 +95,13 @@ async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Re
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    sc.get_json("/me", None).await
+}
+
+/// Signs in with a session code pasted by the user.
+#[tauri::command]
+async fn login_token(sc: State<'_, Sc>, token: String) -> Result<Value, String> {
+    auth::login_with_token(&sc, &token).await?;
     sc.get_json("/me", None).await
 }
 
@@ -91,7 +141,10 @@ async fn waveform(sc: State<'_, Sc>, url: String, bars: usize) -> Result<Vec<f32
 fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     let parsed = url::Url::parse(&url).map_err(|_| "bad_url")?;
     let host = parsed.host_str().unwrap_or_default();
-    let allowed = parsed.scheme() == "https" && (host == "soundcloud.com" || host.ends_with(".soundcloud.com"));
+    let allowed = parsed.scheme() == "https"
+        && (host == "soundcloud.com"
+            || host.ends_with(".soundcloud.com")
+            || (host == "github.com" && parsed.path().starts_with(REPO_PATH)));
     if !allowed {
         return Err("bad_url".into());
     }
@@ -365,6 +418,8 @@ pub fn run() {
             status,
             browsers,
             login,
+            login_token,
+            check_update,
             cancel_login,
             logout,
             api_get,
@@ -384,4 +439,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running SoundClaude");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_key;
+
+    #[test]
+    fn versions() {
+        assert!(version_key("v0.2.0") > version_key("0.1.0"));
+        assert!(version_key("v0.1.10") > version_key("0.1.9"));
+        assert!(version_key("v1.0.0") > version_key("0.9.9"));
+        assert!(version_key("v0.1.0") <= version_key("0.1.0"));
+    }
 }

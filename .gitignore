@@ -22,3 +22,8 @@ desktop.ini
 # Logs
 *.log
 npm-debug.log*
+
+# signing material
+*.pfx
+*.cer
+PassCert.txt

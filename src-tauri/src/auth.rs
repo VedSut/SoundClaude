@@ -131,6 +131,31 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
     sc.set_session(Some(Session { oauth_token: token })).await
 }
 
+/// Sign-in with a session code the user copied from their browser by hand:
+/// the fallback for browsers whose cookies only they can decrypt (Chrome v20).
+pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
+    let token = clean_token(raw).ok_or("token_bad")?;
+    if !sc.token_works(&token).await? {
+        return Err("token_rejected".into());
+    }
+    sc.set_session(Some(Session { oauth_token: token })).await
+}
+
+/// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
+fn clean_token(raw: &str) -> Option<String> {
+    let mut t = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    for prefix in ["oauth_token=", "OAuth ", "oauth "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            t = rest.trim();
+        }
+    }
+    let t = t.split(';').next()?.trim();
+    let ok = t.len() >= 16
+        && t.len() <= 200
+        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    ok.then(|| t.to_string())
+}
+
 /// What a browser profile holds for soundcloud.com.
 enum Found {
     Token(String),
@@ -414,4 +439,20 @@ fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
 #[cfg(not(windows))]
 fn dpapi_unprotect(_data: &[u8]) -> Option<Vec<u8>> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_token;
+
+    #[test]
+    fn token_forms() {
+        let t = "2-312345-987654321-AbCdEfGhIjKl";
+        assert_eq!(clean_token(t).as_deref(), Some(t));
+        assert_eq!(clean_token(&format!("  oauth_token={t}; path=/ ")).as_deref(), Some(t));
+        assert_eq!(clean_token(&format!("OAuth {t}")).as_deref(), Some(t));
+        assert_eq!(clean_token(&format!("\"{t}\"")).as_deref(), Some(t));
+        assert_eq!(clean_token("nonsense"), None);
+        assert_eq!(clean_token("2-1234 5678 90ab cdef"), None);
+    }
 }
