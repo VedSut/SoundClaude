@@ -1,6 +1,6 @@
 [package]
 name = "soundclaude"
-version = "0.1.0"
+version = "0.1.1"
 description = "SoundClaude: a desktop client for SoundCloud"
 edition = "2021"
 license = "GPL-3.0-only"
