@@ -12,7 +12,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 /// The mini player is its own small transparent window ("mini"); the main
 /// window hides while it is shown and keeps playing the audio.
@@ -123,8 +125,8 @@ async fn api_get(sc: State<'_, Sc>, path: String, query: Option<HashMap<String, 
 }
 
 #[tauri::command]
-async fn api_send(sc: State<'_, Sc>, method: String, path: String) -> Result<(), String> {
-    sc.send_action(&method, &path).await
+async fn api_send(sc: State<'_, Sc>, method: String, path: String, body: Option<Value>) -> Result<Value, String> {
+    sc.send_action(&method, &path, body.as_ref()).await
 }
 
 #[tauri::command]
@@ -313,28 +315,81 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
     }
 }
 
-/// The queue and position from last time (`resume-queue.json`, `resume-position.json`).
-fn resume_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
+/// The UI's own data files: the queue and position from last time, listening
+/// statistics, measured loudness and playlists made here. Nothing here leaves the computer.
+fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
+        "stats" | "loudness" | "playlists" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }
 
 #[tauri::command]
-fn resume_load(sc: State<'_, Sc>, name: String) -> Result<Option<Value>, String> {
-    Ok(store::load(&resume_path(&sc, &name)?))
+fn data_load(sc: State<'_, Sc>, name: String) -> Result<Option<Value>, String> {
+    Ok(store::load(&data_path(&sc, &name)?))
 }
 
 /// Saves one of them; null deletes it.
 #[tauri::command]
-fn resume_save(sc: State<'_, Sc>, name: String, value: Value) -> Result<(), String> {
-    let path = resume_path(&sc, &name)?;
+fn data_save(sc: State<'_, Sc>, name: String, value: Value) -> Result<(), String> {
+    let path = data_path(&sc, &name)?;
     if value.is_null() {
         store::remove(&path);
         return Ok(());
     }
     store::save(&path, &value)
+}
+
+/// Replaces all system-wide shortcuts: action → "Control+Alt+Space". Returns
+/// the actions whose keys could not be taken (another program holds them).
+#[tauri::command]
+fn hotkeys_set(app: AppHandle, keys: HashMap<String, String>) -> Vec<String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    keys.into_iter()
+        .filter_map(|(action, combo)| {
+            let name = action.clone();
+            let taken = gs.on_shortcut(combo.as_str(), move |app, _, ev| {
+                if ev.state() == ShortcutState::Pressed {
+                    let _ = app.emit("hotkey", name.clone());
+                }
+            });
+            taken.is_err().then_some(action)
+        })
+        .collect()
+}
+
+/// Downloads the new version, checks its signature against the key built into
+/// this one and starts the installer, which closes and reopens SoundClaude.
+/// Emits "update-progress" (0..100). Returns only if something went wrong.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    let e = |e: tauri_plugin_updater::Error| e.to_string();
+    let Some(update) = app.updater().map_err(e)?.check().await.map_err(e)? else {
+        return Err("no_update".into());
+    };
+    let (mut got, mut shown) = (0u64, 101u64);
+    let bytes = update
+        .download(
+            |n, total| {
+                got += n as u64;
+                let pct = total.filter(|t| *t > 0).map_or(0, |t| got * 100 / t);
+                if pct != shown {
+                    shown = pct;
+                    let _ = app.emit("update-progress", pct);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(e)?;
+    // debug builds stop here: SC_TEST=update checks download and signature only
+    #[cfg(debug_assertions)]
+    if std::env::var("SC_TEST").is_ok_and(|t| t.contains("update")) {
+        return Err(format!("verified {} bytes of {}", bytes.len(), update.version));
+    }
+    update.install(bytes).map_err(e)
 }
 
 /// Turns the Discord status on or off. Off is the default: until the UI calls
@@ -403,6 +458,8 @@ pub fn run() {
         // running one back from the tray instead of opening a second player.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| restore_from_tray(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -477,8 +534,10 @@ pub fn run() {
             set_tray_tooltip,
             discord_enable,
             discord_set,
-            resume_load,
-            resume_save
+            data_load,
+            data_save,
+            hotkeys_set,
+            update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running SoundClaude");

@@ -1,6 +1,8 @@
-// Audio engine: queue, stream resolution (MP3 or HLS), media keys.
+// Player: queue, streams, transitions between tracks, media keys.
+// The sound path itself (decks, equaliser, loudness) is in audio.js.
 
 import { invoke, tid, art, playable } from "./api.js";
+import { Engine, Deck, Loudness } from "./audio.js";
 
 function shuffled(list) {
   const a = list.slice();
@@ -14,9 +16,11 @@ function shuffled(list) {
 export class Player extends EventTarget {
   constructor() {
     super();
-    this.audio = new Audio();
-    this.audio.preload = "auto";
-    this.hls = null;
+    this.engine = new Engine();
+    this.decks = [new Deck(this.engine), new Deck(this.engine)];
+    this.deck = this.decks[0];  // the one that plays; the other prepares the next track
+    this.loudness = new Loudness(null, (known) => invoke("data_save", { name: "loudness", value: known }).catch(() => {}));
+    invoke("data_load", { name: "loudness" }).then((k) => { if (k) this.loudness.known = { ...k, ...this.loudness.known }; }).catch(() => {});
     this.queue = [];            // always in the order it will play, shuffled or not
     this.original = null;       // the list's own order while shuffle is on
     this.source = null;         // the page's live array: it can grow while playing
@@ -25,7 +29,7 @@ export class Player extends EventTarget {
     this.current = null;
     this.loading = false;
     this.token = 0;
-    this.attached = false;      // the audio element holds the current track
+    this.attached = false;      // the deck holds the current track
     this.startAt = null;        // position (s) to start from once the stream is there
     this.stopAfter = false;     // sleep timer: stop when this track ends
     this.refill = null;         // async () => true if tracks were added (set by the app)
@@ -35,24 +39,31 @@ export class Player extends EventTarget {
 
     const vol = parseFloat(localStorage.getItem("sc.volume") ?? "0.8");
     this.volume = isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.8;
+    this.muted = localStorage.getItem("sc.muted") === "1";
     this.fade = 1;              // sleep timer fade, on top of the chosen volume
-    this.audio.volume = this.volume;
-    this.audio.muted = localStorage.getItem("sc.muted") === "1";
+    this.crossfade = 0;         // seconds; 0: the next track starts right at the end
+    this.rate = 1;
+    this.armed = 0;             // timer of the coming transition
+    this.applyVolume();
 
-    const a = this.audio;
-    a.addEventListener("timeupdate", () => this.emit("time"));
-    a.addEventListener("durationchange", () => this.emit("time"));
-    a.addEventListener("play", () => this.emit("state"));
-    a.addEventListener("pause", () => this.emit("state"));
-    a.addEventListener("playing", () => { this.loading = false; this.failures = 0; this.emit("state"); });
-    a.addEventListener("waiting", () => { this.loading = true; this.emit("state"); });
-    a.addEventListener("loadedmetadata", () => {
-      if (!this.attached) return;
-      if (this.startAt > 0) a.currentTime = this.startAt;
-      this.startAt = null;
-    });
-    a.addEventListener("ended", () => { if (this.attached) this.next(true); });
-    a.addEventListener("error", () => { if (this.current && this.attached) this.lost(); });
+    for (const d of this.decks) {
+      // only the playing deck speaks for the player
+      const on = (ev, fn) => d.audio.addEventListener(ev, () => { if (this.deck === d) fn(d.audio); });
+      on("timeupdate", () => { this.emit("time"); this.prepare(); });
+      on("durationchange", () => this.emit("time"));
+      on("play", () => this.emit("state"));
+      on("pause", () => { this.engine.rest(); this.emit("state"); });
+      on("playing", () => { this.loading = false; this.failures = 0; this.emit("state"); });
+      on("waiting", () => { this.loading = true; this.emit("state"); });
+      on("loadedmetadata", (a) => {
+        if (!this.attached) return;
+        if (this.startAt > 0) a.currentTime = this.startAt;
+        this.startAt = null;
+      });
+      on("ended", () => { if (this.attached) this.next(true); });
+      on("error", () => { if (this.current && this.attached) this.lost(); });
+    }
+    setInterval(() => this.listen(), 1000);
 
     if ("mediaSession" in navigator) {
       const ms = navigator.mediaSession;
@@ -63,6 +74,10 @@ export class Player extends EventTarget {
       try { ms.setActionHandler("seekto", (d) => this.setTime(d.seekTime)); } catch {}
     }
   }
+
+  get audio() { return this.deck.audio; }
+  get spare() { return this.decks[this.deck === this.decks[0] ? 1 : 0]; }
+  play() { this.engine.wake(); return this.audio.play(); }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
@@ -197,7 +212,7 @@ export class Player extends EventTarget {
 
   // ------------------------------------------------------------ playback
   /** Makes track `i` current without playing it: it waits, paused, at `at` seconds. */
-  park(i, at = 0) {
+  park(i, at = 0, flowing = false) {
     const t = this.queue[i];
     if (!t) return;
     this.token++;
@@ -206,7 +221,8 @@ export class Player extends EventTarget {
     this.attached = false;
     this.loading = false;
     this.startAt = at;
-    this.audio.pause();
+    clearTimeout(this.armed); this.armed = 0;
+    if (!flowing) this.audio.pause();
     this.emit("track", t);
     this.emit("state");
     this.emit("time");
@@ -222,16 +238,17 @@ export class Player extends EventTarget {
     this.park(index, time);
   }
 
-  async playIndex(i, { at = 0, auto = false } = {}) {
+  async playIndex(i, { at = 0, auto = false, flowing = false } = {}) {
     const t = this.queue[i];
     if (!t) return;
     if (!playable(t)) { this.emit("error", "no_stream"); return; }
-    this.park(i, at);
-    await this.load(auto);
+    this.park(i, at, flowing);
+    await this.load(auto, flowing);
   }
 
-  /** Gets the stream of the current track and plays it from `startAt`. */
-  async load(auto = false) {
+  /** Gets the stream of the current track and plays it from `startAt`.
+      `flowing`: the previous track is still sounding and hands over. */
+  async load(auto = false, flowing = false) {
     const t = this.current;
     const token = ++this.token;
     this.attached = false;
@@ -240,10 +257,21 @@ export class Player extends EventTarget {
     this.emit("state");
     if (this.upcoming(3).length < 3) this.refill?.();
     try {
-      const s = await invoke("resolve_stream", { id: tid(t) });
-      if (token !== this.token) return;
-      this.attach(s);
-      await this.audio.play();
+      if (this.spare.track === t && this.spare.attached && !this.startAt) this.takeSpare(flowing);
+      else {
+        this.spare.release();
+        this.audio.pause();
+        this.deck.full();
+        const s = await invoke("resolve_stream", { id: tid(t) });
+        if (token !== this.token) return;
+        this.deck.track = t;
+        this.deck.attach(s, () => { if (this.deck.track === t && this.current === t) this.lost(); });
+        this.attached = true;
+      }
+      this.engine.listen(this.deck);
+      this.loudness.reset(tid(t));
+      this.deck.setLevel(this.engine.even ? this.loudness.gain(tid(t)) : 0);
+      await this.play();
     } catch (e) {
       if (token !== this.token) return;
       if (e && e.name === "AbortError") { this.loading = false; this.emit("state"); return; }   // paused right away
@@ -257,29 +285,73 @@ export class Player extends EventTarget {
     }
   }
 
-  attach(s) {
-    if (this.hls) { this.hls.destroy(); this.hls = null; }
+  // ------------------------------------------------------------ transitions
+  /** The prepared deck becomes the playing one. */
+  takeSpare(flowing) {
+    const old = this.deck, next = this.spare;
+    const sec = flowing ? this.overlap() : 0;
+    this.deck = next;
     this.attached = true;
-    if (s.kind === "hls") {
-      if (window.Hls && window.Hls.isSupported()) {
-        const hls = this.hls = new window.Hls({
-          enableWorker: false, startLevel: -1,
-          // hls.js keeps everything already played (backBufferLength: Infinity)
-          // and reads up to 10 min ahead. For 160 kbps audio 30 s each way is
-          // plenty: seeking back a little stays instant, memory stays flat.
-          backBufferLength: 30, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 8 * 1000 * 1000,
-        });
-        hls.on(window.Hls.Events.ERROR, (_, d) => { if (d.fatal && this.hls === hls) this.lost(); });
-        hls.loadSource(s.url);
-        hls.attachMedia(this.audio);
-      } else if (this.audio.canPlayType("application/vnd.apple.mpegurl")) {
-        this.audio.src = s.url;
-      } else {
-        throw "no_hls";
-      }
-    } else {
-      this.audio.src = s.url;
+    this.startAt = null;
+    if (sec) { old.ramp(sec, false); next.ramp(sec, true); } else next.full();
+    old.track = null;
+    // after a hand-over without overlap the old track still plays its last moment
+    if (flowing) old.tail = setTimeout(() => old.release(), sec * 1000 + 400); else old.release();
+  }
+
+  /** Overlap for this track; short tracks get a shorter one. */
+  overlap() { return Math.min(this.crossfade, this.duration / 4 || 0); }
+
+  /** Runs while playing: loads the next track ahead, then hands over on time. */
+  prepare() {
+    if (!this.attached || this.startAt != null) return;
+    const left = (this.duration - this.time) / this.rate;
+    const auto = this.repeat !== "one" && !this.stopAfter;
+    const next = auto ? this.queue[this.upcoming(1)[0]] : null;
+    const d = this.spare;
+    if (d.track && d.track !== next) d.release();          // the queue has changed
+    if (!next || left > 25 + this.crossfade || d.tail) return;
+    if (!d.track) {
+      if (this.unready === next) return;                   // failed once: the usual path will deal with it
+      d.track = next;
+      invoke("resolve_stream", { id: tid(next) }).then((s) => {
+        if (d.track !== next || this.deck === d) return;
+        d.attach(s, () => { if (this.deck === d) this.lost(); else { this.unready = next; d.release(); } });
+      }).catch(() => { if (d.track === next && this.deck !== d) { this.unready = next; d.release(); } });
+      return;
     }
+    const wait = left - (this.overlap() || 0.06);
+    if (this.armed || !d.attached || !this.playing || wait > 0.6) return;
+    this.armed = setTimeout(() => {
+      this.armed = 0;
+      const late = (this.duration - this.time) / this.rate - (this.overlap() || 0.06);
+      if (this.playing && this.spare.track === next && this.spare.audio.readyState >= 3 && late < 0.2) this.next(true, true);
+    }, Math.max(0, wait * 1000));
+  }
+
+  setCrossfade(sec) { this.crossfade = sec; }
+
+  setRate(r) {
+    this.rate = r;
+    for (const d of this.decks) { d.audio.defaultPlaybackRate = r; d.audio.playbackRate = r; }
+    this.emit("rate");
+  }
+
+  // ------------------------------------------------------------ even loudness
+  setEven(on) {
+    this.engine.even = on; this.engine.route();
+    if (this.current) this.deck.setLevel(on ? this.loudness.gain(tid(this.current)) : 0, 0.2);
+  }
+
+  /** Once a second: how loud is this track really? */
+  listen() {
+    if (!this.engine.even || !this.playing || this.loading || !this.attached || this.deck.track !== this.current) return;
+    const l = this.loudness, lufs = l.add(this.engine.power());
+    if (lufs == null) return;
+    const known = l.known[l.id] != null;
+    // Too loud is corrected at once. Too quiet waits: it may just be the intro.
+    if (!known && (l.db(lufs) < l.gain(l.id) || l.blocks.length > 25)) this.deck.setLevel(l.db(lufs), 1.5);
+    l.keep(lufs);
   }
 
   /** The stream broke off: signed links run out after a long pause, or the
@@ -303,14 +375,16 @@ export class Player extends EventTarget {
       this.token++; this.loading = false; this.emit("state");   // changed their mind while it was loading
       return;
     }
-    if (this.audio.paused) this.audio.play().catch(() => {}); else this.audio.pause();
+    if (this.audio.paused) this.play().catch(() => {}); else this.pause();
   }
 
   pause() {
+    clearTimeout(this.armed); this.armed = 0;
+    if (this.spare.tail) this.spare.release();      // paused in the middle of a transition
     if (this.attached) this.audio.pause(); else if (this.loading) this.toggle();
   }
 
-  async next(auto = false) {
+  async next(auto = false, flowing = false) {
     if (!this.current) return;
     if (auto && this.stopAfter) {
       this.stopAfter = false;
@@ -319,7 +393,7 @@ export class Player extends EventTarget {
       this.emit("slept");
       return;
     }
-    if (auto && this.repeat === "one" && !this.failures) { this.setTime(0); this.audio.play().catch(() => {}); return; }
+    if (auto && this.repeat === "one" && !this.failures) { this.setTime(0); this.play().catch(() => {}); return; }
     let up = this.upcoming(1)[0];
     if (up == null && this.refill) {
       const token = this.token;
@@ -327,7 +401,7 @@ export class Player extends EventTarget {
       if (token !== this.token) return;      // something else was started meanwhile
       up = this.upcoming(1)[0];
     }
-    if (up != null) return this.playIndex(up, { auto });
+    if (up != null) return this.playIndex(up, { auto, flowing });
     if (this.repeat === "all" || !auto) {
       // around again; a shuffled list gets a new order
       if (this.original) this.queue = shuffled(this.queue);
@@ -349,31 +423,33 @@ export class Player extends EventTarget {
   setTime(s) {
     if (!this.current) return;
     s = Math.max(0, Math.min(this.duration - 0.25, s));
+    clearTimeout(this.armed); this.armed = 0;
     if (this.startAt != null) this.startAt = s; else this.audio.currentTime = s;
     this.emit("time");
     this.emit("seek");
   }
 
   setVolume(v) {
-    this.volume = v; this.audio.muted = v === 0;
-    this.setFade(this.fade);
+    this.volume = v; this.muted = v === 0;
+    this.applyVolume();
     localStorage.setItem("sc.volume", String(v));
-    localStorage.setItem("sc.muted", this.audio.muted ? "1" : "0");
+    localStorage.setItem("sc.muted", this.muted ? "1" : "0");
   }
 
-  setFade(k) { this.fade = k; this.audio.volume = Math.max(0, Math.min(1, this.volume * k)); }
+  applyVolume() { this.engine.setMaster(this.muted ? 0 : Math.max(0, Math.min(1, this.volume * this.fade))); }
+  setFade(k) { this.fade = k; this.applyVolume(); }
 
   toggleMute() {
-    this.audio.muted = !this.audio.muted;
-    localStorage.setItem("sc.muted", this.audio.muted ? "1" : "0");
+    this.muted = !this.muted;
+    this.applyVolume();
+    localStorage.setItem("sc.muted", this.muted ? "1" : "0");
   }
 
   stop() {
     this.token++;
-    this.audio.pause();
-    if (this.hls) { this.hls.destroy(); this.hls = null; }
+    clearTimeout(this.armed); this.armed = 0;
     this.attached = false;
-    this.audio.removeAttribute("src");
+    this.decks.forEach((d) => d.release());
     this.queue = []; this.original = null; this.source = null; this.index = -1; this.current = null;
     this.loading = false; this.startAt = null; this.stopAfter = false;
     this.emit("track", null); this.emit("state");

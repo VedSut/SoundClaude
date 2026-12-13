@@ -27,3 +27,4 @@ npm-debug.log*
 *.pfx
 *.cer
 PassCert.txt
+src-tauri/target-test/

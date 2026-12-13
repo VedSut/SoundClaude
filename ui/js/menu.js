@@ -16,7 +16,7 @@ export function closeMenu(refocus = false) {
 }
 
 /**
- * @param {{label:string, run:()=>void, sep?:boolean}[]} items  `sep`: a line above
+ * @param {{label:string, run:()=>void, sep?:boolean, checked?:boolean}[]} items  `sep`: a line above
  * @param {{x:number, y:number} | HTMLElement} at  a point, or the button that opens it
  */
 export function openMenu(items, at, label) {
@@ -28,7 +28,7 @@ export function openMenu(items, at, label) {
   el.setAttribute("role", "menu");
   el.setAttribute("aria-label", label);
   el.innerHTML = items.map((m, i) =>
-    `${m.sep ? "<hr>" : ""}<button type="button" role="menuitem" tabindex="-1" data-i="${i}">${esc(m.label)}</button>`).join("");
+    `${m.sep ? "<hr>" : ""}<button type="button" role="${m.checked == null ? "menuitem" : "menuitemradio"}"${m.checked == null ? "" : ` aria-checked="${m.checked}"`} tabindex="-1" data-i="${i}">${esc(m.label)}</button>`).join("");
   document.querySelector("#app").append(el);
 
   const w = el.offsetWidth, h = el.offsetHeight, pad = 8;

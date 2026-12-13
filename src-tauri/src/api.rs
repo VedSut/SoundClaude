@@ -191,7 +191,7 @@ impl Sc {
     /// Authorised request. A 401 first gets a fresh client id; if the id was
     /// fine, the session was rejected and the user is signed out. A 403 is an
     /// ordinary answer (private, geo-blocked) and is returned as is.
-    async fn send(&self, method: Method, mut url: url::Url) -> Result<reqwest::Response, String> {
+    async fn send(&self, method: Method, mut url: url::Url, body: Option<&Value>) -> Result<reqwest::Response, String> {
         let token = self.session.lock().await.as_ref().map(|s| s.oauth_token.clone());
         let mut cid = self.client_id(None).await?;
         let mut retried = false;
@@ -205,6 +205,9 @@ impl Sc {
                 .header(header::REFERER, "https://soundcloud.com/");
             if let Some(t) = &token {
                 req = req.header(header::AUTHORIZATION, format!("OAuth {t}"));
+            }
+            if let Some(b) = body {
+                req = req.json(b);
             }
             let res = req.send().await.map_err(|_| "network")?;
             if res.status() != StatusCode::UNAUTHORIZED {
@@ -228,7 +231,7 @@ impl Sc {
 
     pub async fn get_json(&self, path: &str, query: Option<&HashMap<String, String>>) -> Result<Value, String> {
         let url = Self::api_url(path, query)?;
-        let res = self.send(Method::GET, url).await?;
+        let res = self.send(Method::GET, url, None).await?;
         let status = res.status();
         if !status.is_success() {
             return Err(format!("http_{}", status.as_u16()));
@@ -236,7 +239,9 @@ impl Sc {
         res.json().await.map_err(|_| "bad_response".into())
     }
 
-    pub async fn send_action(&self, method: &str, path: &str) -> Result<(), String> {
+    /// A change on the account (like, follow, playlist). Returns what SoundCloud
+    /// answered, or null if the answer has no JSON.
+    pub async fn send_action(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         let method = match method {
             "POST" => Method::POST,
             "PUT" => Method::PUT,
@@ -244,11 +249,17 @@ impl Sc {
             _ => return Err("bad_method".into()),
         };
         let url = Self::api_url(path, None)?;
-        let res = self.send(method, url).await?;
+        let res = self.send(method, url, body).await?;
         if res.status().is_success() {
-            Ok(())
+            Ok(res.json().await.unwrap_or(Value::Null))
         } else {
-            Err(format!("http_{}", res.status().as_u16()))
+            let status = res.status().as_u16();
+            // SoundCloud wants a captcha, which only its site can show
+            let guarded = status == 403 && res.headers().contains_key("x-datadome");
+            if guarded && res.text().await.is_ok_and(|t| t.contains("captcha")) {
+                return Err("needs_site".into());
+            }
+            Err(format!("http_{status}"))
         }
     }
 

@@ -4,6 +4,11 @@ import { Player } from "./player.js";
 import { playIntro } from "./intro.js";
 import { openMenu, closeMenu } from "./menu.js";
 import * as resume from "./resume.js";
+import * as sound from "./sound.js";
+import * as hotkeys from "./hotkeys.js";
+import * as lists from "./playlists.js";
+import * as stats from "./stats.js";
+import { Comments } from "./comments.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -145,7 +150,7 @@ function colorOf(src) {
 const view = $("#view");
 const routes = {
   feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist,
-  search: renderSearch, user: renderUser, settings: renderSettings,
+  search: renderSearch, user: renderUser, stats: renderStats, settings: renderSettings,
 };
 let routeToken = 0;
 
@@ -255,11 +260,22 @@ view.addEventListener("contextmenu", (e) => {
   trackMenu(t, { x: e.clientX, y: e.clientY });
 });
 
+/** Runs a change the user asked for and says what came of it. */
+async function act(fn) {
+  try { const msg = await fn(); if (msg) toast(msg); return true; }
+  catch (e) { toast(explain(e)); return false; }
+}
+
 function trackMenu(t, at) {
   const can = playable(t), link = t.permalink_url;
+  const inList = state.ownList && parseRoute().name === "playlist" && parseRoute().arg === state.ownList ? state.ownList : null;
   openMenu([
     can && { label: "Играть следующим", run: () => { if (player.current) toast("Сыграет следующим"); player.playNext(t); } },
     can && { label: "В конец очереди", run: () => { if (player.current) toast("Добавлено в очередь"); player.enqueue(t); } },
+    can && { label: "Добавить в плейлист", run: () => act(() => lists.addDialog(t)) },
+    inList && { label: "Убрать из этого плейлиста", run: () => act(async () => {
+      await lists.removeFrom(inList, t); navigate(); return "Убрано из плейлиста";
+    }) },
     t.user && { label: "К исполнителю", sep: can, run: () => { location.hash = `#/user/${t.user.id}`; } },
     link && { label: "Скопировать ссылку", run: () => navigator.clipboard.writeText(link)
       .then(() => toast("Ссылка скопирована"), () => toast("Не удалось скопировать ссылку")) },
@@ -349,6 +365,7 @@ function userCards(list) {
 
 /** Playlist (or system playlist) with its tracks filled in. */
 function loadPlaylist(id) {
+  if (lists.isLocal(id)) return lists.open(id).then((pl) => ({ pl, tracks: pl.tracks.slice(), system: false }));
   return cached("pl:" + id, async () => {
     const system = id.startsWith("soundcloud:system-playlists:");
     const pl = await get(system ? `/system-playlists/${id}` : `/playlists/${id}`);
@@ -529,28 +546,57 @@ async function renderLikes(r, token) {
       name: "Лайки", sub: tracksWord(n), getTracks: () => tracks,
     });
     $("#likes-head").innerHTML = head.html; head.bind($("#likes-head"));
-    tracks = mountTrackList($("#likes-list"), first, token);
+    const plain = tracks = mountTrackList($("#likes-list"), first, token);
+    $("#likes-head").insertAdjacentHTML("beforeend", `<div class="tools">
+      <label class="search tool-find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" placeholder="Найти в лайках" aria-label="Найти в лайках" autocomplete="off" spellcheck="false"></label>
+      <button class="btn btn-ghost" type="button" id="likes-sort" aria-haspopup="menu">${lists.SORTS[0][1]}</button><span class="tool-note" role="status"></span></div>`);
+    const find = $(".tool-find input"), sortBtn = $("#likes-sort"), note = $(".tool-note");
+    let sort = "new", run = 0, timer;
+    const apply = async () => {
+      const mine = ++run, q = find.value.trim();
+      // searching needs the whole list, not only what has been scrolled to
+      note.textContent = "Загружаю все лайки…";
+      while (await plain.loadMore()) if (mine !== run || token !== routeToken) return;
+      if (mine !== run || token !== routeToken) return;
+      const list = lists.arrange(plain.slice(), q, sort);
+      note.textContent = q ? (list.length ? tracksWord(list.length) : "") : "";
+      tracks = list;
+      if (!list.length) { $("#likes-list").innerHTML = emptyState("В лайках такого нет", `По запросу «${q}» ничего не нашлось.`); return; }
+      $("#likes-list").innerHTML = `<ul class="tracks">${trackRows(list, registerList(list))}</ul>`;
+    };
+    find.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(apply, 220); });
+    sortBtn.addEventListener("click", () => openMenu(lists.SORTS.map(([id, label]) => ({ label, checked: id === sort,
+      run: () => { sort = id; sortBtn.textContent = label; apply(); } })), sortBtn, "Порядок"));
   } catch (e) { if (token === routeToken) $("#likes-list").innerHTML = failState(e); }
 }
 
 // Playlists ----------------------------------------------------------------
 async function renderPlaylists(r, token) {
-  view.innerHTML = `<div class="page-head">${title("Плейлисты")}</div><div id="pl-grid">${skeleton(4)}</div><div id="pl-mixes"></div>`;
+  view.innerHTML = `<div class="page-head page-row">${title("Плейлисты")}<button class="btn btn-ink" type="button" id="pl-new">Новый плейлист</button></div><div id="pl-grid">${skeleton(4)}</div><div id="pl-mixes"></div>`;
+  $("#pl-new").addEventListener("click", () => act(async () => {
+    const name = await lists.askCreate();
+    if (!name) return null;
+    await lists.create(name);
+    if (token === routeToken) navigate();
+    return `Создан плейлист «${name}»`;
+  }));
+  const local = await lists.own();
   const [own, lib, mix] = await Promise.allSettled([
     cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
     cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
     mixed(),
   ]);
   if (token !== routeToken) return;
-  if (own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
+  if (!local.length && own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
   const mine = own.status === "fulfilled" ? own.value.items.map(playlistOf).filter(Boolean) : [];
   const mineIds = new Set(mine.map(pid));
   const saved = (lib.status === "fulfilled" ? lib.value.items : []).map(playlistOf)
     .filter((p) => p && !mineIds.has(pid(p)) && p.user?.id !== state.me.id);
-  $("#pl-grid").innerHTML = !mine.length && !saved.length
-    ? emptyState("Своих плейлистов пока нет", "Создайте плейлист или поставьте лайк чужому на SoundCloud, и он появится здесь. А пока послушайте миксы, которые SoundCloud собрал для вас.")
-    : (mine.length ? `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(mine)}</div>` : "") +
-      (saved.length ? `<h2 class="section-title${mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "");
+  $("#pl-grid").innerHTML = !local.length && !mine.length && !saved.length
+    ? emptyState("Своих плейлистов пока нет", "Создайте первый кнопкой выше или поставьте лайк чужому на SoundCloud, и он появится здесь. А пока послушайте миксы, которые SoundCloud собрал для вас.")
+    : (local.length ? `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(local)}</div>` : "") +
+      (mine.length ? `<h2 class="section-title${local.length ? "" : " first"}">Ваши на SoundCloud</h2><div class="shelf">${plCards(mine)}</div>` : "") +
+      (saved.length ? `<h2 class="section-title${local.length || mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "");
   if (mix.status === "fulfilled") {
     const keep = ["your-moods", "made-for-you", "artist-stations", "personalized-albums"];
     $("#pl-mixes").innerHTML = shelves((mix.value?.collection || []).filter((s) => keep.includes(selectionKey(s))));
@@ -574,7 +620,27 @@ async function renderPlaylist(r, token) {
       getTracks: () => tracks,
     });
     $("#pl-head").innerHTML = head.html; head.bind($("#pl-head"));
-    if (!tracks.length) { $("#pl-tracks").innerHTML = emptyState("В плейлисте нет треков", "Добавьте треки в плейлист на SoundCloud."); return; }
+    const mine = lists.isLocal(id);
+    state.ownList = mine ? id : null;
+    if (mine) {
+      $("#pl-head .head-actions").insertAdjacentHTML("beforeend",
+        '<button class="btn btn-ghost" type="button" data-pl-edit="rename">Переименовать</button><button class="btn btn-ghost" type="button" data-pl-edit="remove">Удалить</button>');
+      $("[data-pl-edit=rename]").addEventListener("click", () => act(async () => {
+        const name = await lists.askRename(pl.title);
+        if (!name) return null;
+        await lists.rename(id, name);
+        if (token === routeToken) navigate();
+        return "Плейлист переименован";
+      }));
+      $("[data-pl-edit=remove]").addEventListener("click", () => act(async () => {
+        const yes = await lists.ask({ head: "Удалить плейлист?", text: `«${pl.title}» исчезнет насовсем. Сами треки на SoundCloud останутся.`, ok: "Удалить", danger: true });
+        if (!yes) return null;
+        await lists.remove(id);
+        if (token === routeToken) location.hash = "#/playlists";
+        return "Плейлист удалён";
+      }));
+    }
+    if (!tracks.length) { $("#pl-tracks").innerHTML = emptyState("В плейлисте нет треков", mine ? "Откройте меню «Ещё» у любого трека и выберите «Добавить в плейлист»." : "Автор пока ничего сюда не добавил."); return; }
     $("#pl-tracks").innerHTML = `<ul class="tracks">${trackRows(tracks, registerList(tracks))}</ul>`;
   } catch (e) { if (token === routeToken) $("#pl-tracks").innerHTML = failState(e); }
 }
@@ -603,9 +669,28 @@ async function renderUser(r, token) {
       <div class="head-actions">
         <button class="btn btn-signal btn-sm" type="button" data-artist="play">${PLAY_ICON}Слушать</button>
         <button class="btn btn-ghost" type="button" data-artist="shuffle">${SHUFFLE_ICON}Перемешать</button>
+        ${u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>'}
         <button class="btn btn-ghost" type="button" data-open="${esc(u.permalink_url)}">Открыть на SoundCloud</button>
       </div>
       <div id="a-top">${skeleton(5)}</div><div id="a-sets"></div><div id="a-all"></div>`;
+    const fb = $("#follow");
+    if (fb) {
+      const show = (on) => { fb.setAttribute("aria-pressed", on); fb.textContent = on ? "Вы подписаны" : "Подписаться"; };
+      lists.following(state.me).then((ids) => { show(ids.has(String(u.id))); fb.disabled = false; }).catch(() => {});
+      fb.addEventListener("click", async () => {
+        const on = fb.getAttribute("aria-pressed") !== "true";
+        show(on); fb.disabled = true;
+        try {
+          await lists.follow(u.id, on);
+          dropCache("stream");
+          toast(on ? `Вы подписались на ${u.username}` : `Вы отписались от ${u.username}`);
+        } catch (err) {
+          show(!on); toast(explain(err));
+          if (err === "needs_site") openExternal(u.permalink_url);
+        }
+        fb.disabled = false;
+      });
+    }
     if (u.verified) $(".artist-head .page-title").insertAdjacentHTML("beforeend", VERIFIED);
     $("[data-artist=play]").addEventListener("click", () => { const i = top.findIndex(playable); if (i >= 0) { player.setShuffle(false); player.playList(top, i); } });
     $("[data-artist=shuffle]").addEventListener("click", () => player.playShuffled(top));
@@ -708,6 +793,40 @@ searchInput.addEventListener("input", () => {
   }, 280);
 });
 
+// Statistics -----------------------------------------------------------------
+let statsPeriod = "week";
+async function renderStats(r, token) {
+  view.innerHTML = `<div class="page-head page-row">${title("Статистика")}
+    <div class="seg" role="radiogroup" aria-label="Период">${[["week", "Неделя"], ["month", "Месяц"], ["all", "Год"]].map(([v, n]) =>
+      `<button class="chip" type="button" role="radio" data-period="${v}" aria-checked="${v === statsPeriod}">${n}</button>`).join("")}</div></div><div id="stats"></div>`;
+  $(".page-row .seg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-period]"); if (!b) return;
+    statsPeriod = b.dataset.period;
+    $$("[data-period]").forEach((x) => x.setAttribute("aria-checked", x === b));
+    fill();
+  });
+  const fill = async () => {
+    const s = await stats.summary(statsPeriod);
+    if (token !== routeToken) return;
+    const box = $("#stats");
+    if (s.total < 30) { box.innerHTML = emptyState("Здесь появится ваша музыка", "Слушайте как обычно. SoundClaude посчитает время, любимых исполнителей и треки. Всё хранится только на этом компьютере."); return; }
+    const top = s.tracks.slice(0, 10).map((x) => x.track);
+    box.innerHTML = `
+      <div class="stat-row"><div><b>${fmtLong(s.total)}</b><span>слушали</span></div><div><b>${s.tracks.length}</b><span>${plural(s.tracks.length, ["трек", "трека", "треков"])}</span></div>
+        <div><b>${s.artists.length}</b><span>${plural(s.artists.length, ["исполнитель", "исполнителя", "исполнителей"])}</span></div></div>
+      <h2 class="section-title">Время ${statsPeriod === "all" ? "по месяцам" : "по дням"}</h2>${stats.chart(s.bars, fmtLong)}
+      <h2 class="section-title">Любимые исполнители</h2><div class="shelf shelf-row">${s.artists.slice(0, 12).map((a) => `
+        <a class="pl round" href="#/user/${esc(a.user.id)}"><span class="pl-cover"><img class="pl-art" loading="lazy" src="${esc((a.user.avatar_url || "").replace("-large", "-t300x300"))}" alt=""></span>
+          <span class="pl-title">${esc(a.user.username)}</span><span class="pl-sub">${fmtLong(a.sec)}</span></a>`).join("")}</div>
+      <h2 class="section-title">Любимые треки</h2><ul class="tracks">${trackRows(top, registerList(top))}</ul>
+      <p class="set-foot">Считается только на этом компьютере и никуда не отправляется. <button class="link" type="button" id="stats-clear">Очистить</button></p>`;
+    $("#stats-clear").addEventListener("click", async () => {
+      if (await lists.ask({ head: "Очистить статистику?", text: "Вернуть её будет нельзя.", ok: "Очистить", danger: true })) { await stats.clear(); fill(); }
+    });
+  };
+  await fill();
+}
+
 // Settings -------------------------------------------------------------------
 function setRow(id, head, text, on) {
   return `<div class="set-row"><label class="set-text" for="${id}"><b>${esc(head)}</b><span>${esc(text)}</span></label>
@@ -721,13 +840,28 @@ window.__TAURI__?.app.getVersion().then((v) => (update.current = v)).catch(() =>
 function updateHead() { return update.info ? `Вышла версия ${update.info.version}` : "У вас последняя версия"; }
 function updateText() {
   if (update.error) return "Не удалось проверить: " + update.error;
-  return update.info ? "Скачайте установщик и запустите его: настройки и вход сохранятся." : "SoundClaude сам проверяет обновления при запуске.";
+  return update.info ? "SoundClaude скачает её, перезапустится и продолжит с того же места." : "SoundClaude сам проверяет обновления при запуске.";
 }
-function openUpdate() { if (update.info) invoke("open_external", { url: update.info.url }).catch((e) => toast(explain(e))); }
+/** Downloads and installs; the installer closes this window and opens the new
+    version. If that fails, the release page is still there. */
+async function installUpdate() {
+  if (!update.info || update.busy) return;
+  update.busy = true;
+  const b = $("#upd-btn"); if (b) { b.disabled = true; b.textContent = "Скачиваю…"; }
+  try { await invoke("update_install"); }
+  catch (e) {
+    console.warn("update:", e);
+    toast("Не получилось обновить автоматически. Открываю страницу загрузки.");
+    invoke("open_external", { url: update.info.url }).catch(() => {});
+  }
+  update.busy = false;
+  const a = $("#upd-btn"); if (a) { a.disabled = false; a.textContent = "Обновить"; }
+}
+window.__TAURI__?.event.listen("update-progress", ({ payload }) => { const b = $("#upd-btn"); if (b) b.textContent = payload < 100 ? `Скачиваю ${payload} %` : "Устанавливаю…"; });
 async function checkUpdate(manual) {
   try { update.info = await invoke("check_update"); update.error = ""; }
   catch (e) { update.error = explain(e); if (manual) toast(update.error); return; }
-  if (update.info && !manual) toast(`Вышла версия SoundClaude ${update.info.version}. Скачать можно в настройках.`);
+  if (update.info && !manual) toast(`Вышла версия SoundClaude ${update.info.version}. Обновить можно в настройках.`);
 }
 
 function renderSettings() {
@@ -752,8 +886,13 @@ function renderSettings() {
       </section>
       <section class="set-group">
         <h2>Музыка</h2>
+        ${setRow("s-even", "Ровная громкость", "Тихие и громкие треки звучат одинаково, без скачков между ними.", sound.pref.even)}
+        ${sound.crossfadeRow()}
         ${setRow("s-autoplay", "Музыка не кончается", "Когда список доиграл, сами включаются похожие треки.", pref.autoplay)}
+        ${setRow("s-comments", "Комментарии на волне", "В полноэкранном плеере видно, что и на какой секунде писали слушатели.", localStorage.getItem("sc.comments") !== "0")}
       </section>
+      ${sound.eqSection()}
+      ${hotkeys.section(setRow)}
       <section class="set-group">
         <h2>Discord</h2>
         ${setRow("s-discord", "Показывать в Discord, что я слушаю", "Название, исполнитель и обложка появятся в вашем профиле. На паузе статус исчезает, приватные треки не показываются.", pref.discord)}
@@ -777,11 +916,13 @@ function renderSettings() {
       <section class="set-group">
         <h2>Обновления</h2>
         <div class="set-row"><div class="set-text"><b id="upd-head">${esc(updateHead())}</b><span id="upd-text">${esc(updateText())}</span></div>
-          <button class="btn btn-ink" type="button" id="upd-btn">${update.info ? "Скачать" : "Проверить"}</button></div>
+          <button class="btn btn-ink" type="button" id="upd-btn">${update.info ? "Обновить" : "Проверить"}</button></div>
       </section>
       <p class="set-foot">SoundClaude ${esc(update.current)} · лицензия GPL-3.0. Музыка и данные — SoundCloud.</p>
     </div>`;
   syncDiscordNote();
+  hotkeys.bind($(".settings"));
+  sound.bind($(".settings"), player);
   const auto = $("#s-auto");
   auto.disabled = true;
   invoke("autostart", { on: null }).then((on) => { auto.setAttribute("aria-checked", on); auto.disabled = false; })
@@ -798,6 +939,8 @@ function renderSettings() {
         catch (err) { s.setAttribute("aria-checked", !on); toast("Не удалось изменить автозапуск: " + err); }
         s.disabled = false;
       } else if (s.id === "s-startmini") pref.set("startMini", on);
+      else if (s.id === "s-even") { pref.set("even", on); player.setEven(on); }
+      else if (s.id === "s-comments") pref.set("comments", on);
       else if (s.id === "s-autoplay") pref.set("autoplay", on);
       else if (s.id === "s-discord") { pref.set("discord", on); syncDiscord(); }
       else if (s.id === "s-intro") pref.set("intro", on);
@@ -815,13 +958,13 @@ function renderSettings() {
       return;
     }
     if (e.target.closest("#upd-btn")) {
-      if (update.info) return openUpdate();
+      if (update.info) return installUpdate();
       const b = $("#upd-btn"); b.disabled = true; $("#upd-text").textContent = "Проверяю…";
       await checkUpdate(true);
       b.disabled = false;
       if (!$("#upd-head")) return; // left the page meanwhile
       $("#upd-head").textContent = updateHead(); $("#upd-text").textContent = updateText();
-      b.textContent = update.info ? "Скачать" : "Проверить";
+      b.textContent = update.info ? "Обновить" : "Проверить";
       return;
     }
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
@@ -841,6 +984,7 @@ async function toggleLike(t, btn) {
   } catch (e) {
     setLiked(t, !on);
     toast(explain(e));
+    if (e === "needs_site" && t.permalink_url) openExternal(t.permalink_url);
   }
 }
 function setLiked(t, on) {
@@ -1047,19 +1191,25 @@ document.addEventListener("click", (e) => {
   else if (act === "rail") { pref.set("rail", !pref.rail); syncRail(); }
   else if (act === "mini") setMini(true);
   else if (act === "sleep") sleepMenu(btn);
+  else if (act === "speed") sound.speedMenu(player, btn);
   const open = e.target.closest("[data-open]")?.dataset.open;
   if (open) openExternal(open);
 });
 
 const vol = $(".volume input");
 function syncVolume() {
-  const v = player.audio.muted ? 0 : player.volume;
+  const v = player.muted ? 0 : player.volume;
   vol.value = v;
   vol.style.setProperty("--v", v * 100 + "%");
-  $(".volume").classList.toggle("muted", player.audio.muted || player.volume === 0);
+  $(".volume").classList.toggle("muted", player.muted || player.volume === 0);
 }
 vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
 syncVolume();
+
+sound.apply(player);
+sound.syncSpeed(player, $(".speed-btn"));
+player.addEventListener("rate", () => sound.syncSpeed(player, $(".speed-btn")));
+stats.watch(player);
 
 // ---------------------------------------------------------------- endless music
 // Called when the queue is nearly over: first the rest of the list being
@@ -1141,27 +1291,28 @@ function pushDiscord() {
     let playing = null;
     // private tracks stay private: their link can carry a secret key
     if (t && player.playing && player.startAt == null && t.sharing !== "private") {
-      const start = Math.round(Date.now() - player.time * 1000);
+      const start = Math.round(Date.now() - player.time * 1000 / player.rate);
       playing = { title: t.title || "", artist: t.user?.username || "", art: art(t), url: t.permalink_url || "",
-        start, end: Math.round(start + player.duration * 1000) };
+        start, end: Math.round(start + player.duration * 1000 / player.rate) };
     }
     // every short buffering ends in "playing" again: a shift under 2 s is no news
     const old = discordLast;
-    if (old && (playing ? old.id === tid(t) && Math.abs(old.start - playing.start) < 2000 : !old.id)) return;
-    discordLast = playing ? { id: tid(t), start: playing.start } : {};
+    if (old && (playing ? old.id === tid(t) && old.rate === player.rate && Math.abs(old.start - playing.start) < 2000 : !old.id)) return;
+    discordLast = playing ? { id: tid(t), start: playing.start, rate: player.rate } : {};
     invoke("discord_set", { playing }).catch(() => {});
   }, 300);
 }
-["track", "state", "seek"].forEach((ev) => player.addEventListener(ev, pushDiscord));
+["track", "state", "seek", "rate"].forEach((ev) => player.addEventListener(ev, pushDiscord));
 window.__TAURI__?.event.listen("discord-state", ({ payload }) => { discordState = payload; syncDiscordNote(); });
 if (pref.discord) syncDiscord();
 
 // Stage open/close with a shared-element morph of the artwork
 const stage = $("#stage");
+const comments = new Comments(player, $(".stage-wave-box"), () => !stage.hidden);
 function setStage(open) {
   if (open === !stage.hidden) return;
   if (open && !player.current) return;
-  const apply = () => { stage.hidden = !open; };
+  const apply = () => { stage.hidden = !open; comments.load(); };
   if (document.startViewTransition && !calm()) document.startViewTransition(apply); else apply();
 }
 $(".dock-art").addEventListener("click", () => setStage(true));
@@ -1215,7 +1366,14 @@ if (TE) {
   TE.listen("mini-ready", () => toMini.all());
   TE.listen("mini-shown", () => { state.mini = true; toMini.all(); });
   TE.listen("mini-hidden", () => { state.mini = false; });
-  TE.listen("mini-cmd", ({ payload: { act, value } }) => {
+  TE.listen("hotkey", ({ payload }) => {
+    if (!state.me) return;
+    if (payload === "volup") remote("vol", 0.05);
+    else if (payload === "voldown") remote("vol", -0.05);
+    else remote(payload);
+  });
+  hotkeys.apply();
+  const remote = (act, value) => {
     if (act === "toggle") {
       if (!player.current && state.hero) { const l = state.hero.list; player.playList(l, Math.max(0, l.findIndex((x) => tid(x) === tid(state.hero.track)))); }
       else player.toggle();
@@ -1226,11 +1384,12 @@ if (TE) {
     else if (act === "nudge") player.nudge(value);
     else if (act === "like" && player.current) toggleLike(player.current, null);
     else if (act === "vol") {
-      const v = Math.round(Math.max(0, Math.min(1, (player.audio.muted ? 0 : player.volume) + value)) * 100) / 100;
+      const v = Math.round(Math.max(0, Math.min(1, (player.muted ? 0 : player.volume) + value)) * 100) / 100;
       player.setVolume(v); syncVolume();
       TE.emit("pvol", v);
     }
-  });
+  };
+  TE.listen("mini-cmd", ({ payload: { act, value } }) => remote(act, value));
 }
 
 function syncPin() {
@@ -1356,7 +1515,7 @@ function showSignedInChrome(on) {
 
 function signedOut(msg) {
   state.me = null;
-  closeMenu(); setSleep(0);
+  closeMenu(); setSleep(0); lists.forget(); state.ownList = null;
   cache.clear();
   player.stop();
   stage.hidden = true;

@@ -9,18 +9,18 @@ const QUEUE = "queue", AT = "position";
 const KEEP = 200, BEFORE = 40;
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] != null).map((k) => [k, o[k]]));
-const slim = (t) => ({
+export const slim = (t) => ({
   ...pick(t, ["id", "kind", "title", "duration", "artwork_url", "waveform_url", "permalink_url", "policy",
     "streamable", "genre", "playback_count", "likes_count", "sharing"]),
   user: t.user && pick(t.user, ["id", "username", "avatar_url", "permalink_url"]),
 });
 
 const saved = {};
-const write = (name, value) => { saved[name] = value; invoke("resume_save", { name, value }).catch(() => {}); };
+const write = (name, value) => { saved[name] = value; invoke("data_save", { name, value }).catch(() => {}); };
 
 /** Reads the files once, before the first load(). */
 export async function init() {
-  await Promise.all([QUEUE, AT].map(async (n) => { saved[n] = await invoke("resume_load", { name: n }).catch(() => null); }));
+  await Promise.all([QUEUE, AT].map(async (n) => { saved[n] = await invoke("data_load", { name: n }).catch(() => null); }));
 }
 
 export function forget() { write(QUEUE, null); write(AT, null); }

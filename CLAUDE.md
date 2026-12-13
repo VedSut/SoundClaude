@@ -69,14 +69,25 @@
 - **Таймер сна** — множитель `player.fade`; громкость пользователя — `player.volume`, не `audio.volume`.
 - Перетаскивание в очереди — на pointer-событиях: HTML5 drag and drop в Tauri на Windows не работает.
 - **Тестовая копия рядом с рабочей:** собрать с `TAURI_CONFIG` (другой `identifier`, у окна `additionalBrowserArgs` с `--remote-debugging-port`) и отдельным `CARGO_TARGET_DIR`. `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` больше не действует. Заглушённый звук Chromium в скрытом окне останавливает — для проверки в трее ставить тихо, а не mute.
-- План дальше: 0.3 — ровная громкость, эквалайзер, плавные переходы (Web Audio), горячие клавиши; 0.4 — правка плейлистов, подписки, поиск в лайках, комментарии на волне; 0.5 — скорость, статистика, обновление в один клик.
+
+## Версия 0.5.0 (2026-12-13)
+- **Звук** (`audio.js`, `player.js`): две деки (`deck`, `spare`) → общий `Engine` (эквалайзер, лимитер, громкость). Следующий трек готовится на запасной деке: стык без паузы (около 24 мс), смешивание — `setCrossfade`. Элементы `<audio>` всегда на полной громкости, громкость и mute — на мастер-усилителе. На паузе `AudioContext` засыпает.
+- **Ровная громкость**: громкость трека измеряется на ходу, запоминается в `loudness.json`, цель −12 LUFS.
+- **Плейлисты** (`playlists.js`) — ЛОКАЛЬНЫЕ, `playlists.json`, id `local-…`. `POST /playlists` в api-v2 отвечает 403 с капчей DataDome (проверено 2026-12-13). Не обходить. Такой ответ в `api.rs` → `needs_site`, UI открывает страницу на сайте.
+- **Подписка** (`/me/followings/{id}` POST/DELETE) на живом аккаунте НЕ проверена; при капче сработает `needs_site`.
+- **Горячие клавиши**: `tauri-plugin-global-shortcut`, по умолчанию выключены. `Ctrl+Alt+Пробел` на ПК пользователя занят, поэтому пауза — `Ctrl+Alt+P`.
+- **Статистика** (`stats.js`) — `stats.json`, только локально. Комментарии на волне — только чтение.
+- Файлы данных — команды `data_load` / `data_save`, имена перечислены в `data_path`.
+- Новые ключи localStorage: `sc.even`, `sc.crossfade`, `sc.eq`, `sc.comments`, `sc.hotkeys`, `sc.hotkeyMap`.
 
 ## Сборка и инструментарий
 - Rust stable MSVC в `~/.cargo/bin` — **не в PATH у Git Bash**, добавлять: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - MSVC 14.52 (VS 18), Node 26. WebView2 уже стоит.
 - Debug: `cd src-tauri && cargo build` → `src-tauri/target/debug/soundclaude.exe`.
 - Релиз/установщик: `npx tauri build` → NSIS в `src-tauri/target/release/bundle/nsis/SoundClaude_<ver>_x64-setup.exe`.
-- **Выпуск версии:** поднять версию в `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` → `npx tauri build` → GitHub Release с тегом `v<ver>` и установщиком. Приложение (`check_update` в `lib.rs`) через 8 с после входа смотрит `api.github.com/repos/VedSut/SoundClaude/releases/latest`, сравнивает тег с `CARGO_PKG_VERSION` и предлагает скачать (тост + раздел «Обновления» в настройках). Автоустановки нет — только ссылка на страницу релиза. `open_external` пускает только soundcloud.com и `github.com/VedSut/SoundClaude/…`.
+- **Выпуск версии:** поднять версию в `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `package-lock.json` → задать `TAURI_SIGNING_PRIVATE_KEY` (путь к `~/.tauri/soundclaude.key`, вне репозитория) и пустой `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` → `npx tauri build --config src-tauri/tauri.release.conf.json` → GitHub Release `v<ver>` с ДВУМЯ файлами: установщик и `latest.json` (version, notes, pub_date, platforms.windows-x86_64: signature из `.sig`, url установщика). Без `latest.json` кнопка «Обновить» не сработает и откроет страницу релиза. Ключ терять нельзя: без него установленные копии не примут обновление.
+- Проверка обновления без установки: debug-сборка с `SC_TEST=update` и меньшей версией — скачивает, проверяет подпись и останавливается.
+- `open_external` пускает только soundcloud.com и `github.com/VedSut/SoundClaude/…`.
 - Лицензия: **GPL-3.0-only** (`LICENSE`, выбрана пользователем 2026-12-08, чтобы код не забрали в закрытые проекты).
 - Перед пересборкой/запуском убить процесс: `Stop-Process -Name soundclaude -EA SilentlyContinue`.
 
@@ -89,7 +100,7 @@
 ## Структура
 ```
 src-tauri/src/  lib.rs (команды Tauri) · discord.rs · auth.rs (вход: чтение cookie) · api.rs (api-v2, потоки, волны) · store.rs
-ui/             index.html · styles.css · js/{app,player,wave,intro,api,theme,menu,resume}.js · fonts/ · vendor/hls.light.min.js
+ui/             index.html · styles.css · js/{app,player,audio,sound,wave,intro,api,theme,menu,resume,playlists,comments,hotkeys,stats}.js · fonts/ · vendor/hls.light.min.js
 docs/           скриншоты для README
 ```
 
