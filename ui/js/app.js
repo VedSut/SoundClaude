@@ -895,7 +895,7 @@ function renderSettings() {
       ${hotkeys.section(setRow)}
       <section class="set-group">
         <h2>Discord</h2>
-        ${setRow("s-discord", "Показывать в Discord, что я слушаю", "Название, исполнитель и обложка появятся в вашем профиле. На паузе статус исчезает, приватные треки не показываются.", pref.discord)}
+        ${setRow("s-discord", "Показывать в Discord, что я слушаю", "Название, исполнитель и обложка появятся в вашем профиле. Кнопка под ними откроет трек с той же секунды. На паузе статус исчезает, приватные треки не показываются.", pref.discord)}
         <p class="set-note" id="discord-note" role="status"></p>
       </section>
       <section class="set-group">
@@ -1293,7 +1293,7 @@ function pushDiscord() {
     if (t && player.playing && player.startAt == null && t.sharing !== "private") {
       const start = Math.round(Date.now() - player.time * 1000 / player.rate);
       playing = { title: t.title || "", artist: t.user?.username || "", art: art(t), url: t.permalink_url || "",
-        start, end: Math.round(start + player.duration * 1000 / player.rate) };
+        start, end: Math.round(start + player.duration * 1000 / player.rate), rate: player.rate };
     }
     // every short buffering ends in "playing" again: a shift under 2 s is no news
     const old = discordLast;

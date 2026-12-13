@@ -20,6 +20,8 @@ const CLIENT_ID: &str = "1581458923372945510";
 const RETRY: Duration = Duration::from_secs(15);
 /// Discord accepts 5 updates per 20 s.
 const SPACING: Duration = Duration::from_secs(4);
+/// The links carry the current second, so they are renewed while a track plays.
+const REFRESH: Duration = Duration::from_secs(10);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 64 * 1024;
 
@@ -30,7 +32,7 @@ const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 
 /// What is playing, as the UI reports it. Times are Unix milliseconds.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, PartialEq)]
 pub struct Playing {
     title: String,
     artist: String,
@@ -38,11 +40,13 @@ pub struct Playing {
     url: String,
     start: u64,
     end: u64,
+    /// Playback speed.
+    rate: f64,
 }
 
 enum Msg {
     Enable(bool),
-    Show(Option<Value>),
+    Show(Option<Playing>),
 }
 
 pub struct Discord(Mutex<Sender<Msg>>);
@@ -59,7 +63,7 @@ impl Discord {
     }
 
     pub fn show(&self, p: Option<Playing>) {
-        self.send(Msg::Show(p.as_ref().map(activity)));
+        self.send(Msg::Show(p));
     }
 
     fn send(&self, m: Msg) {
@@ -91,7 +95,22 @@ fn link(s: &str, domain: &str) -> Option<String> {
     (s.len() <= 256).then_some(s)
 }
 
-fn activity(p: &Playing) -> Value {
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The mark SoundCloud links use to start from a given moment: `#t=1%3A23`.
+/// With a bare colon the site ignores it and starts from the beginning.
+fn moment(p: &Playing, now: u64) -> String {
+    let heard = now.min(p.end).saturating_sub(p.start) as f64 / 1000.0 * p.rate.clamp(0.1, 10.0);
+    let s = heard as u64;
+    match s / 3600 {
+        0 => format!("#t={}%3A{:02}", s / 60, s % 60),
+        h => format!("#t={h}%3A{:02}%3A{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+fn activity(p: &Playing, now: u64) -> Value {
     let mut a = json!({
         "type": 2, // listening
         "details": text(&p.title),
@@ -105,7 +124,9 @@ fn activity(p: &Playing) -> Value {
         a["assets"] = json!({ "large_image": art });
     }
     if let Some(url) = link(&p.url, "soundcloud.com") {
-        a["buttons"] = json!([{ "label": "Слушать на SoundCloud", "url": url }]);
+        let url = url + &moment(p, now);
+        a["details_url"] = json!(url); // the title is a link too
+        a["buttons"] = json!([{ "label": "Слушать с этого момента", "url": url }]);
     }
     a
 }
@@ -183,11 +204,11 @@ impl Conn {
         Ok(replied)
     }
 
-    fn set_activity(&mut self, a: &Option<Value>) -> IoResult<()> {
+    fn set_activity(&mut self, p: &Option<Playing>) -> IoResult<()> {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         self.pipe.write_all(&frame(OP_FRAME, &json!({
             "cmd": "SET_ACTIVITY",
-            "args": { "pid": std::process::id(), "activity": a },
+            "args": { "pid": std::process::id(), "activity": p.as_ref().map(|p| activity(p, unix_ms())) },
             "nonce": nonce.to_string(),
         })))
     }
@@ -219,8 +240,8 @@ fn waiting(_: &File) -> IoResult<usize> {
 fn worker(app: AppHandle, rx: Receiver<Msg>) {
     let report = |s: &str| { let _ = app.emit("discord-state", s); };
     let mut on = false;
-    let mut want: Option<Value> = None;
-    let mut shown: Option<Value> = None;
+    let mut want: Option<Playing> = None;
+    let mut shown: Option<Playing> = None;
     let mut conn: Option<Conn> = None;
     let mut last_try: Option<Instant> = None;
     let mut last_send: Option<Instant> = None;
@@ -238,7 +259,7 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
             match rx.recv() { Ok(m) => Some(m), Err(_) => return }
         };
         match msg {
-            Some(Msg::Show(a)) => want = a,
+            Some(Msg::Show(p)) => want = p,
             Some(Msg::Enable(true)) => {
                 if !on { last_try = None; }
                 on = true;
@@ -267,7 +288,8 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
         }
         let Some(c) = conn.as_mut() else { continue };
         let mut ok = c.poll().is_ok();
-        if ok && want != shown && due(last_send, SPACING) {
+        let old = want.is_some() && due(last_send, REFRESH);
+        if ok && (old || (want != shown && due(last_send, SPACING))) {
             ok = c.set_activity(&want).is_ok();
             last_send = Some(Instant::now());
             shown = want.clone();
@@ -303,6 +325,15 @@ mod tests {
         assert_eq!(text("я").chars().count(), 2);
         assert_eq!(text(&"я".repeat(300)).chars().count(), 128);
         assert_eq!(text(" ok "), "ok");
+    }
+
+    #[test]
+    fn links_carry_the_moment() {
+        let p = |rate| Playing { title: "a".into(), artist: "b".into(), art: String::new(), url: "https://soundcloud.com/a/b?x=1".into(), start: 1_000, end: 9_000_000, rate };
+        assert_eq!(activity(&p(1.0), 84_000)["buttons"][0]["url"], "https://soundcloud.com/a/b#t=1%3A23");
+        assert_eq!(moment(&p(2.0), 11_000), "#t=0%3A20");
+        assert_eq!(moment(&p(1.0), 3_724_000), "#t=1%3A02%3A03");
+        assert_eq!(moment(&p(1.0), 0), "#t=0%3A00");
     }
 
     #[test]
