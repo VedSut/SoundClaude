@@ -2,6 +2,8 @@ import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, p
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
 import { playIntro } from "./intro.js";
+import { openMenu, closeMenu } from "./menu.js";
+import * as resume from "./resume.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -11,6 +13,8 @@ const PAUSE_D = "M7 5.5 L10.6 5.5 L10.6 18.5 L7 18.5 Z M13.4 5.5 L17 5.5 L17 18.
 const HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>';
 const PLAYS = '<svg viewBox="0 0 12 12"><path d="M3 1.8v8.4L10 6z"/></svg>';
 const PLAY_ICON = '<svg viewBox="0 0 24 24"><path class="fill" d="M8 5.5v13l10.5-6.5z"/></svg>';
+const MORE = '<svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.6" class="fill"/><circle cx="12" cy="12" r="1.6" class="fill"/><circle cx="18.5" cy="12" r="1.6" class="fill"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>';
 const SHUFFLE_ICON = '<svg viewBox="0 0 24 24"><path d="M4 7h3.5c2 0 3.2 1 4.2 2.6l1.6 2.8c1 1.6 2.2 2.6 4.2 2.6H20"/><path d="M4 15h3.5c1 0 1.8-.3 2.4-.8M14.1 8.8c.6-.5 1.4-.8 2.4-.8H20"/><path d="m17.5 5 2.5 3-2.5 3M17.5 12l2.5 3-2.5 3"/></svg>';
 const VERIFIED = '<svg class="verified" viewBox="0 0 24 24" aria-label="Подтверждённый аккаунт"><path d="M12 2.5 14.6 4.4l3.2-.1 1 3 2.6 1.9-1 3 1 3-2.6 1.9-1 3-3.2-.1L12 21.5l-2.6-1.9-3.2.1-1-3-2.6-1.9 1-3-1-3 2.6-1.9 1-3 3.2.1z"/><path d="m8.5 12 2.4 2.4 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -33,6 +37,8 @@ const pref = {
   get startMini() { return localStorage.getItem("sc.startMini") === "1"; },
   get tray() { return localStorage.getItem("sc.tray") !== "0"; },
   get intro() { return localStorage.getItem("sc.intro") !== "0"; },
+  get autoplay() { return localStorage.getItem("sc.autoplay") !== "0"; },
+  get discord() { return localStorage.getItem("sc.discord") === "1"; },   // off until the user asks for it
   set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
 };
 const calm = () => pref.calm;
@@ -216,6 +222,7 @@ function trackRows(tracks, listId, offset = 0) {
       <span class="t-plays">${t.playback_count != null ? PLAYS + fmtCount(t.playback_count) : ""}</span>
       <span class="t-dur">${fmtTime((t.duration || 0) / 1000)}</span>
       <button class="icon-btn like-btn t-like" type="button" aria-label="Нравится" aria-pressed="${liked}">${HEART}</button>
+      <button class="icon-btn t-more" type="button" aria-label="Ещё" aria-haspopup="menu">${MORE}</button>
     </li>`;
   }).join("");
 }
@@ -235,31 +242,59 @@ view.addEventListener("click", (e) => {
   const t = tracks?.[+row.dataset.i];
   if (!t) return;
   if (e.target.closest(".t-like")) { toggleLike(t, e.target.closest(".t-like")); return; }
+  if (e.target.closest(".t-more")) { trackMenu(t, e.target.closest(".t-more")); return; }
   if (player.current && tid(player.current) === tid(t)) { player.toggle(); return; }
   player.playList(tracks, +row.dataset.i);
 });
+
+view.addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".track");
+  const t = row && state.lists.get(row.dataset.list)?.[+row.dataset.i];
+  if (!t) return;
+  e.preventDefault();
+  trackMenu(t, { x: e.clientX, y: e.clientY });
+});
+
+function trackMenu(t, at) {
+  const can = playable(t), link = t.permalink_url;
+  openMenu([
+    can && { label: "Играть следующим", run: () => { if (player.current) toast("Сыграет следующим"); player.playNext(t); } },
+    can && { label: "В конец очереди", run: () => { if (player.current) toast("Добавлено в очередь"); player.enqueue(t); } },
+    t.user && { label: "К исполнителю", sep: can, run: () => { location.hash = `#/user/${t.user.id}`; } },
+    link && { label: "Скопировать ссылку", run: () => navigator.clipboard.writeText(link)
+      .then(() => toast("Ссылка скопирована"), () => toast("Не удалось скопировать ссылку")) },
+    link && { label: "Открыть на SoundCloud", run: () => openExternal(link) },
+  ].filter(Boolean), at, `Действия: ${t.title}`);
+}
 
 /** A paginated track list with infinite scroll. Returns the (growing) track array. */
 function mountTrackList(container, first, token) {
   const tracks = first.items.map(trackOf).filter(Boolean);
   const id = registerList(tracks);
   container.innerHTML = `<ul class="tracks">${trackRows(tracks, id)}</ul><div class="sentinel"></div>`;
-  let next = first.next, busy = false;
+  let next = first.next, busy = null;
   const ul = $(".tracks", container);
-  const io = new IntersectionObserver(async ([en]) => {
-    if (!en.isIntersecting || !next || busy || token !== routeToken) return;
-    busy = true;
-    try {
-      const p = await page(next);
-      const more = p.items.map(trackOf).filter(Boolean);
-      const start = tracks.length;
-      tracks.push(...more);
-      player.extend(tracks, more);
-      ul.insertAdjacentHTML("beforeend", trackRows(more, id, start));
-      next = p.next;
-    } catch { next = null; }
-    busy = false;
-    if (!next) io.disconnect();
+  // Asked for by scrolling, and by the player when the list is about to run
+  // out (even after the page itself is gone). Resolves to false at the end.
+  tracks.loadMore = () => {
+    if (!next) return Promise.resolve(false);
+    return busy ||= (async () => {
+      try {
+        const p = await page(next);
+        const more = p.items.map(trackOf).filter(Boolean);
+        const start = tracks.length;
+        tracks.push(...more);
+        player.extend(tracks, more);
+        ul.insertAdjacentHTML("beforeend", trackRows(more, id, start));
+        next = p.next;
+      } catch { next = null; }
+      busy = null;
+      if (!next) io.disconnect();
+      return true;
+    })();
+  };
+  const io = new IntersectionObserver(([en]) => {
+    if (en.isIntersecting && token === routeToken) tracks.loadMore();
   }, { root: view, rootMargin: "600px" });
   io.observe($(".sentinel", container));
   return tracks;
@@ -716,6 +751,15 @@ function renderSettings() {
         ${setRow("s-startmini", "Открывать мини-плеер", "При запуске сразу показывать маленький плеер в углу экрана вместо большого окна.", pref.startMini)}
       </section>
       <section class="set-group">
+        <h2>Музыка</h2>
+        ${setRow("s-autoplay", "Музыка не кончается", "Когда список доиграл, сами включаются похожие треки.", pref.autoplay)}
+      </section>
+      <section class="set-group">
+        <h2>Discord</h2>
+        ${setRow("s-discord", "Показывать в Discord, что я слушаю", "Название, исполнитель и обложка появятся в вашем профиле. На паузе статус исчезает, приватные треки не показываются.", pref.discord)}
+        <p class="set-note" id="discord-note" role="status"></p>
+      </section>
+      <section class="set-group">
         <h2>Мини-плеер</h2>
         ${setRow("s-pin", "Поверх всех окон", "Мини-плеер остаётся видимым, даже когда вы работаете в других программах.", pref.pin)}
         <div class="set-row"><div class="set-text"><b>Открыть мини-плеер сейчас</b><span>Вернуться к большому окну можно кнопкой в углу мини-плеера.</span></div>
@@ -737,6 +781,7 @@ function renderSettings() {
       </section>
       <p class="set-foot">SoundClaude ${esc(update.current)} · лицензия GPL-3.0. Музыка и данные — SoundCloud.</p>
     </div>`;
+  syncDiscordNote();
   const auto = $("#s-auto");
   auto.disabled = true;
   invoke("autostart", { on: null }).then((on) => { auto.setAttribute("aria-checked", on); auto.disabled = false; })
@@ -753,6 +798,8 @@ function renderSettings() {
         catch (err) { s.setAttribute("aria-checked", !on); toast("Не удалось изменить автозапуск: " + err); }
         s.disabled = false;
       } else if (s.id === "s-startmini") pref.set("startMini", on);
+      else if (s.id === "s-autoplay") pref.set("autoplay", on);
+      else if (s.id === "s-discord") { pref.set("discord", on); syncDiscord(); }
       else if (s.id === "s-intro") pref.set("intro", on);
       else if (s.id === "s-tray") { pref.set("tray", on); invoke("set_close_to_tray", { on }).catch(() => {}); }
       else if (s.id === "s-pin") { pref.set("pin", on); syncPin(); }
@@ -777,7 +824,7 @@ function renderSettings() {
       b.textContent = update.info ? "Скачать" : "Проверить";
       return;
     }
-    if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); }
+    if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
   });
 }
 
@@ -816,6 +863,9 @@ function syncPlayButtons() {
     b.setAttribute("aria-label", on ? "Пауза" : "Слушать");
     b.classList.toggle("loading", mine && player.loading && !!player.current);
   });
+  const kicker = $(".hero-kicker");
+  if (kicker && player.current && state.hero && tid(player.current) === tid(state.hero.track))
+    kicker.textContent = playing || player.loading ? "Сейчас играет" : "Продолжить слушать";
   document.body.classList.toggle("paused", !playing);
 }
 player.addEventListener("state", syncPlayButtons);
@@ -834,7 +884,8 @@ function syncModes() {
 player.addEventListener("modes", syncModes);
 player.addEventListener("queue", () => renderRail());
 
-const rail = $(".rail");
+const rail = $(".rail"), railQueue = $(".rail-queue");
+let railDrag = false, railClickOff = false;
 function syncRail() {
   const on = !!state.me && pref.rail;
   rail.hidden = !on;
@@ -844,14 +895,82 @@ function renderRail() {
   const t = player.current;
   rail.classList.toggle("has-track", !!t);
   if (!t) return;
+  if (railDrag) return;            // redrawn when the drag ends
   const up = player.upcoming(25);
-  $(".rail-head").textContent = player.shuffle ? "Далее, вперемешку" : up.length ? "Далее" : "Это последний трек в списке";
-  $(".rail-queue").innerHTML = player.shuffle ? "" : up.map((i) => {
+  // autoplay's suggestions get their own heading, unless something of the user's follows
+  let similarFrom = up.length;
+  while (similarFrom > 0 && player.similar.has(player.queue[up[similarFrom - 1]])) similarFrom--;
+  $(".rail-head").textContent = !up.length ? "Это последний трек в списке" : similarFrom === 0 ? "Далее, похожее" : "Далее";
+  $(".rail-clear").hidden = !up.length;
+  railQueue.innerHTML = up.map((i, k) => {
     const q = player.queue[i];
-    return `<li data-qi="${i}"><img loading="lazy" src="${esc(art(q, "t67x67"))}" alt=""><div style="min-width:0"><div class="q-t">${esc(q.title)}</div><div class="q-a">${esc(q.user?.username)}</div></div></li>`;
+    return `${k && k === similarFrom ? '<li class="rail-sep">Похожее</li>' : ""}<li class="q" data-qi="${i}" tabindex="0"><img loading="lazy" draggable="false" src="${esc(art(q, "t67x67"))}" alt=""><div style="min-width:0"><div class="q-t">${esc(q.title)}</div><div class="q-a">${esc(q.user?.username)}</div></div><button class="icon-btn q-del" type="button" tabindex="-1" aria-label="Убрать из очереди">${CROSS}</button></li>`;
   }).join("");
 }
-$(".rail-queue").addEventListener("click", (e) => { const li = e.target.closest("[data-qi]"); if (li) player.playIndex(+li.dataset.qi); });
+
+// The queue: click plays, the cross removes, dragging reorders. With the
+// keyboard: Enter, Delete, arrows, Alt + arrows to move.
+const railRows = () => $$("[data-qi]", railQueue);
+railQueue.addEventListener("click", (e) => {
+  if (railClickOff) { railClickOff = false; return; }
+  const li = e.target.closest("[data-qi]"); if (!li) return;
+  if (e.target.closest(".q-del")) player.removeAt(+li.dataset.qi); else player.playIndex(+li.dataset.qi);
+});
+railQueue.addEventListener("keydown", (e) => {
+  const li = e.target.closest("[data-qi]"); if (!li) return;
+  const rows = railRows(), k = rows.indexOf(li);
+  const focus = (n) => { const r = railRows(); r[Math.max(0, Math.min(r.length - 1, n))]?.focus(); };
+  if (e.key === "Enter") player.playIndex(+li.dataset.qi);
+  else if (e.key === "Delete") { player.removeAt(+li.dataset.qi); focus(k); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const n = k + (e.key === "ArrowDown" ? 1 : -1);
+    if (e.altKey && rows[n]) player.move(+li.dataset.qi, +rows[n].dataset.qi);
+    focus(n);
+  } else return;
+  e.preventDefault(); e.stopPropagation();
+});
+railQueue.addEventListener("pointerdown", (e) => {
+  const li = e.target.closest("[data-qi]");
+  if (!li || e.button || e.target.closest(".q-del")) return;
+  const rows = railRows(), from = rows.indexOf(li);
+  const y0 = e.clientY, scroll0 = rail.scrollTop, h = li.offsetHeight;
+  const mids = rows.map((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
+  const moved = player.queue[+li.dataset.qi];
+  let to = from;
+  const onMove = (ev) => {
+    const dy = ev.clientY - y0 + rail.scrollTop - scroll0;
+    if (!railDrag) {
+      if (Math.abs(dy) < 5) return;
+      railDrag = true; li.setPointerCapture(ev.pointerId);
+      li.classList.add("drag"); railQueue.classList.add("dragging");
+    }
+    const y = mids[from] + dy;
+    to = from;
+    while (to < rows.length - 1 && y > mids[to + 1] - h / 2) to++;
+    while (to > 0 && y < mids[to - 1] + h / 2) to--;
+    rows.forEach((r, i) => {
+      const shift = r === li ? dy : i > from && i <= to ? -h : i < from && i >= to ? h : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : "";
+    });
+  };
+  const end = (ev) => {
+    removeEventListener("pointermove", onMove);
+    removeEventListener("pointerup", end);
+    removeEventListener("pointercancel", end);
+    if (!railDrag) return;
+    railDrag = false;
+    railClickOff = true; setTimeout(() => { railClickOff = false; });   // the click that ends the drag
+    railQueue.classList.remove("dragging");
+    const a = +li.dataset.qi, b = +rows[to].dataset.qi;
+    // the queue may have moved on meanwhile: only act on the same track
+    if (ev.type === "pointerup" && player.queue[a] === moved) player.move(a, b);
+    renderRail();
+  };
+  addEventListener("pointermove", onMove);
+  addEventListener("pointerup", end);
+  addEventListener("pointercancel", end);
+});
+$(".rail-clear").addEventListener("click", () => player.clearUpcoming());
 $(".rail-artist").addEventListener("click", () => { const u = player.current?.user; if (u) location.hash = `#/user/${u.id}`; });
 
 function swapAnim(el) { if (calm()) return; el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
@@ -927,19 +1046,115 @@ document.addEventListener("click", (e) => {
   else if (act === "repeat") player.cycleRepeat();
   else if (act === "rail") { pref.set("rail", !pref.rail); syncRail(); }
   else if (act === "mini") setMini(true);
+  else if (act === "sleep") sleepMenu(btn);
   const open = e.target.closest("[data-open]")?.dataset.open;
   if (open) openExternal(open);
 });
 
 const vol = $(".volume input");
 function syncVolume() {
-  const v = player.audio.muted ? 0 : player.audio.volume;
+  const v = player.audio.muted ? 0 : player.volume;
   vol.value = v;
   vol.style.setProperty("--v", v * 100 + "%");
-  $(".volume").classList.toggle("muted", player.audio.muted || player.audio.volume === 0);
+  $(".volume").classList.toggle("muted", player.audio.muted || player.volume === 0);
 }
 vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
 syncVolume();
+
+// ---------------------------------------------------------------- endless music
+// Called when the queue is nearly over: first the rest of the list being
+// played, then tracks similar to the current one.
+let refilling = null;
+player.refill = () => (refilling ||= refillQueue().catch(() => {}).finally(() => { refilling = null; }));
+
+async function refillQueue() {
+  const src = player.source, seed = player.current, want = 3;
+  while (src?.loadMore && src === player.source && player.upcoming(want).length < want) if (!(await src.loadMore())) break;
+  if (!seed || player.upcoming(want).length >= want) return;
+  if (!pref.autoplay || player.repeat !== "off") return;
+  const id = tid(seed);
+  let found = [];
+  try { found = (await page(`/tracks/${id}/related`, { limit: "20" })).items.map(trackOf); } catch { /* try the station */ }
+  if (!found.some(Boolean)) found = (await loadPlaylist(`soundcloud:system-playlists:track-stations:${id}`)).tracks;
+  // the user started another list meanwhile: these suggestions are not for it
+  if (player.source !== src || !player.queue.includes(seed)) return;
+  const have = new Set(player.queue.map(tid));
+  const add = found.filter((t) => t && playable(t) && !have.has(tid(t)) && have.add(tid(t))).slice(0, 15);
+  if (add.length) player.addSimilar(add);
+}
+
+// ---------------------------------------------------------------- sleep timer
+// Counts by the clock, so it stays right while the window is in the tray.
+const FADE_S = 20;
+const sleep = { until: 0, timer: 0 };
+function setSleep(min) {
+  clearInterval(sleep.timer);
+  sleep.until = 0; player.stopAfter = false; player.setFade(1);
+  if (min === "track") player.stopAfter = true;
+  else if (min) { sleep.until = Date.now() + min * 60e3; sleep.timer = setInterval(sleepTick, 1000); }
+  syncSleep();
+}
+function sleepTick() {
+  const left = (sleep.until - Date.now()) / 1000;
+  if (left <= 0) { player.pause(); setSleep(0); return; }
+  player.setFade(Math.min(1, left / FADE_S));
+  syncSleep();
+}
+player.addEventListener("time", () => { if (sleep.until && sleep.until - Date.now() < FADE_S * 1000) sleepTick(); });
+player.addEventListener("slept", syncSleep);
+function syncSleep() {
+  const on = !!sleep.until || player.stopAfter;
+  const left = Math.max(1, Math.ceil((sleep.until - Date.now()) / 60e3));
+  const text = !on ? "Таймер сна" : player.stopAfter ? "Таймер сна: до конца трека" : `Таймер сна: осталось ${left} мин`;
+  const b = $(".sleep-btn");
+  if (b.title === text) return;
+  b.title = text; b.setAttribute("aria-label", text); b.setAttribute("aria-pressed", on);
+  $(".sleep-left").textContent = sleep.until ? left : "";
+}
+function sleepMenu(btn) {
+  openMenu([
+    ...[15, 30, 60].map((m) => ({ label: `Через ${m} минут`, run: () => { setSleep(m); toast(`Музыка затихнет через ${m} минут`); } })),
+    player.current && { label: "В конце трека", run: () => { setSleep("track"); toast("Музыка остановится, когда трек закончится"); } },
+    (sleep.until || player.stopAfter) && { label: "Выключить таймер", sep: true, run: () => setSleep(0) },
+  ].filter(Boolean), btn, "Таймер сна");
+}
+syncSleep();
+
+// ---------------------------------------------------------------- Discord
+let discordState = "off", discordTimer = 0, discordLast = null;
+function syncDiscordNote() {
+  const n = $("#discord-note"); if (!n) return;
+  n.hidden = !pref.discord;
+  n.textContent = discordState === "connected" ? "Подключено к Discord." : "Откройте приложение Discord на этом компьютере, статус появится сам.";
+}
+function syncDiscord() {
+  discordLast = null;
+  invoke("discord_enable", { on: pref.discord }).catch(() => {});
+  pushDiscord();
+  syncDiscordNote();
+}
+function pushDiscord() {
+  if (!pref.discord) return;
+  clearTimeout(discordTimer);
+  discordTimer = setTimeout(() => {
+    const t = player.current;
+    let playing = null;
+    // private tracks stay private: their link can carry a secret key
+    if (t && player.playing && player.startAt == null && t.sharing !== "private") {
+      const start = Math.round(Date.now() - player.time * 1000);
+      playing = { title: t.title || "", artist: t.user?.username || "", art: art(t), url: t.permalink_url || "",
+        start, end: Math.round(start + player.duration * 1000) };
+    }
+    // every short buffering ends in "playing" again: a shift under 2 s is no news
+    const old = discordLast;
+    if (old && (playing ? old.id === tid(t) && Math.abs(old.start - playing.start) < 2000 : !old.id)) return;
+    discordLast = playing ? { id: tid(t), start: playing.start } : {};
+    invoke("discord_set", { playing }).catch(() => {});
+  }, 300);
+}
+["track", "state", "seek"].forEach((ev) => player.addEventListener(ev, pushDiscord));
+window.__TAURI__?.event.listen("discord-state", ({ payload }) => { discordState = payload; syncDiscordNote(); });
+if (pref.discord) syncDiscord();
 
 // Stage open/close with a shared-element morph of the artwork
 const stage = $("#stage");
@@ -1011,7 +1226,7 @@ if (TE) {
     else if (act === "nudge") player.nudge(value);
     else if (act === "like" && player.current) toggleLike(player.current, null);
     else if (act === "vol") {
-      const v = Math.round(Math.max(0, Math.min(1, (player.audio.muted ? 0 : player.audio.volume) + value)) * 100) / 100;
+      const v = Math.round(Math.max(0, Math.min(1, (player.audio.muted ? 0 : player.volume) + value)) * 100) / 100;
       player.setVolume(v); syncVolume();
       TE.emit("pvol", v);
     }
@@ -1141,6 +1356,7 @@ function showSignedInChrome(on) {
 
 function signedOut(msg) {
   state.me = null;
+  closeMenu(); setSleep(0);
   cache.clear();
   player.stop();
   stage.hidden = true;
@@ -1158,20 +1374,30 @@ function signedIn(me) {
   $(".me-name").textContent = me?.username || "";
   const av = $(".me-avatar");
   if (me?.avatar_url) av.src = me.avatar_url.replace("-large", "-t200x200"); else av.removeAttribute("src");
+  // the queue from last time, paused where it was
+  const saved = !player.current && resume.load(me.id);
+  if (saved) player.restore(saved);
   // know what's liked without opening the Likes page
   page(`/users/${me.id}/track_likes`, { linked_partitioning: "1", limit: "200" })
-    .then((p) => p.items.forEach((x) => { const t = trackOf(x); if (t) state.liked.add(tid(t)); }))
+    .then((p) => {
+      p.items.forEach((x) => { const t = trackOf(x); if (t) state.liked.add(tid(t)); });
+      // a track brought back from last time was shown before this was known
+      if (player.current && state.liked.has(tid(player.current))) setLiked(player.current, true);
+    })
     .catch(() => {});
   if (!location.hash || location.hash === "#") history.replaceState(null, "", "#/feed");
   navigate(true);
   if (!update.checked) { update.checked = true; setTimeout(() => checkUpdate(false), 8000); }
 }
 
+resume.watch(player, () => state.me?.id ?? null);
+
 // ---------------------------------------------------------------- boot
 async function boot() {
   let st = { logged_in: false };
   try { st = await invoke("status"); } catch {}
 
+  await resume.init();
   let me = null;
   if (st.logged_in) {
     try { me = await get("/me"); } catch (e) { showLoginError(explain(e)); }
@@ -1202,6 +1428,9 @@ async function boot() {
       targetColor: onLogin ? waveColors().login : waveColors().base,
       speed: firstRun ? 1 : 1.35,
     });
+    // the bars landed as the signature wave; now they become the waiting track
+    const real = state.waves.get(player.current?.waveform_url);
+    if (real) dockWave.setPeaks(real, true);
   } else {
     $("#intro").remove(); $("#intro-canvas").remove(); $(".intro-skip").remove();
     document.body.classList.remove("booting");

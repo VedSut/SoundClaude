@@ -101,7 +101,7 @@
         <div class="rail-title"></div>
         <button class="rail-artist link" type="button"></button>
       </div>
-      <h2 class="rail-head">Далее</h2>
+      <div class="rail-bar"><h2 class="rail-head">Далее</h2><button class="rail-clear link" type="button" hidden>Очистить</button></div>
       <ol class="rail-queue"></ol>
       <p class="rail-empty">Включите трек или плейлист, и здесь появится очередь.</p>
     </aside>
@@ -129,6 +129,7 @@
           <button type="button" class="icon-btn mode-btn repeat-btn" data-act="repeat" aria-label="Повтор: выключен" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 11V9.5A2.5 2.5 0 0 1 7.5 7H19l-2.5-2.5M19 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5l2.5 2.5"/></svg><b class="repeat-one">1</b></button>
         </div>
         <div class="dock-end">
+          <button type="button" class="icon-btn sleep-btn" data-act="sleep" aria-label="Таймер сна" aria-haspopup="menu" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z"/></svg><b class="sleep-left"></b></button>
           <button type="button" class="icon-btn rail-btn" data-act="rail" aria-label="Очередь" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 11h12M4 16h7"/><path d="m15 14 5 3-5 3Z" class="fill"/></svg></button>
           <button type="button" class="icon-btn" data-act="mini" aria-label="Мини-плеер"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><rect x="11.5" y="11.5" width="7" height="5" rx="1.2" class="fill"/></svg></button>
           <div class="volume">

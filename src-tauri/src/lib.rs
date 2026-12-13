@@ -1,5 +1,6 @@
 mod api;
 mod auth;
+mod discord;
 mod store;
 
 use api::{Sc, Stream};
@@ -312,6 +313,43 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
     }
 }
 
+/// The queue and position from last time (`resume-queue.json`, `resume-position.json`).
+fn resume_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
+    match name {
+        "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
+        _ => Err("bad_name".into()),
+    }
+}
+
+#[tauri::command]
+fn resume_load(sc: State<'_, Sc>, name: String) -> Result<Option<Value>, String> {
+    Ok(store::load(&resume_path(&sc, &name)?))
+}
+
+/// Saves one of them; null deletes it.
+#[tauri::command]
+fn resume_save(sc: State<'_, Sc>, name: String, value: Value) -> Result<(), String> {
+    let path = resume_path(&sc, &name)?;
+    if value.is_null() {
+        store::remove(&path);
+        return Ok(());
+    }
+    store::save(&path, &value)
+}
+
+/// Turns the Discord status on or off. Off is the default: until the UI calls
+/// this with `true`, nothing looks for Discord at all.
+#[tauri::command]
+fn discord_enable(d: State<'_, discord::Discord>, on: bool) {
+    d.enable(on);
+}
+
+/// What Discord should show; None clears it.
+#[tauri::command]
+fn discord_set(d: State<'_, discord::Discord>, playing: Option<discord::Playing>) {
+    d.show(playing);
+}
+
 /// Brings the big window back from the tray (and puts the mini player away).
 fn restore_from_tray(app: &AppHandle) {
     if let Some(mini) = app.get_webview_window("mini") {
@@ -370,6 +408,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Sc::new(dir));
+            app.manage(discord::Discord::new(app.handle().clone()));
             build_tray(app)?;
             // The main window starts hidden so it never flashes before the UI
             // decides between it and the mini player; show it anyway if the UI
@@ -435,7 +474,11 @@ pub fn run() {
             quit,
             mini_close,
             set_close_to_tray,
-            set_tray_tooltip
+            set_tray_tooltip,
+            discord_enable,
+            discord_set,
+            resume_load,
+            resume_save
         ])
         .run(tauri::generate_context!())
         .expect("error while running SoundClaude");

@@ -58,8 +58,18 @@
 - **client_id:** обновляется только на 401 и не чаще раза в минуту, без удержания мьютекса во время загрузки; 403 — обычный ответ. Выход из сессии только если сохранён тот же токен (`clear_session_if`).
 - **Автозапуск:** `tauri-plugin-autostart` (аргумент `--autostart`), команда `autostart(on?)`.
 - **Темы:** `ui/js/theme.js` (обычный скрипт в `<head>`, до отрисовки) ставит `data-theme` = light/dark по `sc.theme` (system/light/dark). Тёмная — `:root[data-theme="dark"]` в начале `styles.css`. Цвета волн на canvas берутся из CSS-переменных в `applyWaveTheme()` по событию `themechange`.
-- Настройки в localStorage: `sc.theme`, `sc.calm`, `sc.rail`, `sc.pin`, `sc.startMini`, `sc.tray`, `sc.shuffle`, `sc.repeat`, `sc.recentQ`.
+- Настройки в localStorage: `sc.theme`, `sc.calm`, `sc.rail`, `sc.pin`, `sc.startMini`, `sc.tray`, `sc.shuffle`, `sc.repeat`, `sc.recentQ`, `sc.autoplay`, `sc.discord`.
 - Проверка кликами: `SetForegroundWindow` + `mouse_event` иногда тратит первый клик на активацию окна — это не баг приложения.
+
+## Версия 0.2.0 (2026-12-13)
+- **Discord** (`src-tauri/src/discord.rs`): свой клиент локального канала `\\.\pipe\discord-ipc-N`, без зависимостей; приложение «SoundClaude» на discord.com/developers в аккаунте пользователя, ID `1581458923372945510` (публичный). По умолчанию ВЫКЛЮЧЕН (`sc.discord`), пока выключен — канал не открывается. Проверено на живом Discord. Приватные треки не отправляются (в ссылке может быть ключ).
+- **Очередь** (`player.js`): `queue` всегда в порядке воспроизведения, при перемешивании исходный порядок в `original`. `startAt != null` — поток ещё не подключён, позиция ждёт; `attached` — поток подключён. `lost()` заново берёт ссылку при обрыве (подписанные ссылки истекают после долгой паузы).
+- **Похожие треки**: `player.refill` (в `app.js`) сначала догружает страницу списка (`tracks.loadMore`), потом `/tracks/{id}/related` (запасной — `system-playlists/soundcloud:system-playlists:track-stations:{id}`); оба адреса проверены.
+- **Место** хранится в `resume-queue.json` / `resume-position.json` через Rust: WebView2 держит localStorage в памяти до минуты, и при резком завершении он теряется.
+- **Таймер сна** — множитель `player.fade`; громкость пользователя — `player.volume`, не `audio.volume`.
+- Перетаскивание в очереди — на pointer-событиях: HTML5 drag and drop в Tauri на Windows не работает.
+- **Тестовая копия рядом с рабочей:** собрать с `TAURI_CONFIG` (другой `identifier`, у окна `additionalBrowserArgs` с `--remote-debugging-port`) и отдельным `CARGO_TARGET_DIR`. `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` больше не действует. Заглушённый звук Chromium в скрытом окне останавливает — для проверки в трее ставить тихо, а не mute.
+- План дальше: 0.3 — ровная громкость, эквалайзер, плавные переходы (Web Audio), горячие клавиши; 0.4 — правка плейлистов, подписки, поиск в лайках, комментарии на волне; 0.5 — скорость, статистика, обновление в один клик.
 
 ## Сборка и инструментарий
 - Rust stable MSVC в `~/.cargo/bin` — **не в PATH у Git Bash**, добавлять: `export PATH="$HOME/.cargo/bin:$PATH"`.
@@ -78,8 +88,8 @@
 
 ## Структура
 ```
-src-tauri/src/  lib.rs (команды Tauri) · auth.rs (вход: чтение cookie) · api.rs (api-v2, потоки, волны) · store.rs
-ui/             index.html · styles.css · js/{app,player,wave,intro,api,theme}.js · fonts/ · vendor/hls.light.min.js
+src-tauri/src/  lib.rs (команды Tauri) · discord.rs · auth.rs (вход: чтение cookie) · api.rs (api-v2, потоки, волны) · store.rs
+ui/             index.html · styles.css · js/{app,player,wave,intro,api,theme,menu,resume}.js · fonts/ · vendor/hls.light.min.js
 docs/           скриншоты для README
 ```
 
