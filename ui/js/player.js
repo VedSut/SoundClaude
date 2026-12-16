@@ -35,6 +35,7 @@ export class Player extends EventTarget {
     this.attached = false;      // the deck holds the current track
     this.startAt = null;        // position (s) to start from once the stream is there
     this.stopAfter = false;     // sleep timer: stop when this track ends
+    this.asleep = false;        // the sleep timer stopped the music; playing again wakes it
     this.refill = null;         // async () => true if tracks were added (set by the app)
     this.failures = 0;
     this.shuffle = localStorage.getItem("sc.shuffle") === "1";
@@ -63,7 +64,7 @@ export class Player extends EventTarget {
       const on = (ev, fn) => d.audio.addEventListener(ev, () => { if (this.deck === d) fn(d.audio); });
       on("timeupdate", () => { this.keepLoop(); this.emit("time"); this.prepare(); });
       on("durationchange", () => this.emit("time"));
-      on("play", () => { this.engine.wake(); this.emit("state"); });
+      on("play", () => { this.asleep = false; this.engine.wake(); this.emit("state"); });
       // the event arrives late: by then playback may have been started again
       on("pause", (a) => { if (a.paused) this.engine.rest(); this.emit("state"); });
       on("playing", () => { this.loading = false; this.failures = 0; this.emit("state"); });
@@ -77,7 +78,8 @@ export class Player extends EventTarget {
         if (!this.attached) return;
         if (this.hold) return;
         if (this.loop?.b != null) { this.audio.currentTime = this.loop.a; this.play().catch(() => {}); return; }
-        if (this.follow) { this.emit("state"); this.emit("finished"); return; }
+        // the sleep timer comes first, in a room too
+        if (this.follow && !this.stopAfter) { this.emit("state"); this.emit("finished"); return; }
         this.next(true);
       });
       on("error", () => { if (this.current && this.attached) this.lost(); });
@@ -460,7 +462,8 @@ export class Player extends EventTarget {
     if (!this.current) return;
     if (auto && this.stopAfter) {
       this.stopAfter = false;
-      const up = this.upcoming(1)[0];
+      this.asleep = true;
+      const up = this.follow ? null : this.upcoming(1)[0];
       if (up != null && this.repeat !== "one") this.park(up); else this.park(this.index);
       this.emit("slept");
       return;

@@ -93,7 +93,7 @@ export class Room {
     }
     const id = (s) => { try { return String(JSON.parse(s).track.id); } catch { return ""; } };
     if (before && id(before) !== id(out)) {
-      await this.ctx.storage.delete("skip");
+      await this.ctx.storage.delete(["skip", "cant"]);
       await this.room();
     }
   }
@@ -162,6 +162,19 @@ export class Room {
         // several apps report the same end; only the first finds its track still on
         if (isId(m.id) && String(m.id) === (await this.playing())) await this.advance();
         break;
+      case "cant": {
+        // the track the room moved to does not play here; once it plays for nobody, move on
+        if (!isId(m.id) || String(m.id) !== (await this.playing())) break;
+        const all = this.ctx.getWebSockets();
+        const here = new Set(all.map((x) => this.id(x)));
+        const cant = ((await s.get("cant")) || []).filter((c) => here.has(c));
+        const me = this.id(ws);
+        if (!cant.includes(me)) cant.push(me);
+        if (cant.length < all.length) { await s.put("cant", cant); break; }
+        await s.delete("cant");
+        if (!(await this.advance())) try { ws.send(JSON.stringify({ t: "next", id: String(m.id) })); } catch {}
+        break;
+      }
       case "skip": {
         if (!isId(m.id) || String(m.id) !== (await this.playing())) break;
         const all = this.ctx.getWebSockets();
@@ -184,6 +197,10 @@ export class Room {
         if (!isId(m.id) || !isId(m.user) || !Number.isInteger(m.kind) || m.kind < 0 || m.kind >= KINDS) break;
         const at = Math.round(+m.at * 10) / 10;
         if (!(at >= 0 && at < 86400)) break;
+        // one connection speaks for one account: its first reaction says which
+        const a = ws.deserializeAttachment() || {};
+        if (a.u && a.u !== String(m.user)) break;
+        if (!a.u) ws.serializeAttachment({ ...a, u: String(m.user) });
         const r = { id: String(m.id), user: String(m.user), kind: m.kind, at };
         const list = [...((await s.get("reacts")) || []), r].slice(-MAX_REACTIONS);
         await s.put("reacts", list);

@@ -19,14 +19,18 @@ let on = false;                 // the server knows queues and reactions
 let q = [], skip = { n: 0, need: 1, mine: false };
 let marks = [];                 // reactions of the room: { id, user, kind, at }
 let bar = null, lastTime = 0;
+let roomTrack = "";             // what the server says plays now, even if it does not play here
 const tracks = new Map();       // id -> track from SoundCloud, or null
 const people = new Map();       // id -> Promise of { name, avatar }
 
 export const queued = () => (on ? q.length : 0);
 export const ready = () => on;
+export const playing = (id) => { roomTrack = /^\d{1,20}$/.test(String(id ?? "")) ? String(id) : ""; };
+// the skip vote is about the room's track: ours may be an older one that the new one could not replace
+const skipId = () => roomTrack || (player.current ? tid(player.current) : "");
 
 export function reset() {
-  on = false; q = []; marks = []; skip = { n: 0, need: 1, mine: false };
+  on = false; q = []; marks = []; skip = { n: 0, need: 1, mine: false }; roomTrack = "";
   bar?.remove(); bar = null;
   drawMarks();
 }
@@ -45,9 +49,10 @@ export function message(m) {
   } else if (m.t === "react" && valid(m)) {
     marks = [...marks, m].slice(-200);
     drawMarks();
-    if (player.current && tid(player.current) === String(m.id) && Math.abs(player.time - m.at) < 4) pop(m);
+    // one that is still ahead pops when playback walks over it (see init), not twice
+    if (player.current && tid(player.current) === String(m.id) && m.at <= lastTime && lastTime - m.at < 4) pop(m);
   } else if (m.t === "next") {
-    if (player.current && tid(player.current) === String(m.id)) {
+    if (player.current && (tid(player.current) === String(m.id) || String(m.id) === roomTrack)) {
       const was = player.follow;
       player.follow = false;
       player.next();
@@ -85,7 +90,7 @@ export function html() {
   const rows = q.map((x) => ({ ...x, track: tracks.get(String(x.id)) }));
   // the order they will play in: most votes first, then who came first
   rows.sort((a, b) => b.n - a.n || a.k - b.k);
-  const t = player.current;
+  const t = skipId();
   return `<div class="tg-queue">
     <div class="tg-head"><b>Дальше в комнате</b>${t ? `<button class="chip" type="button" data-skip aria-pressed="${skip.mine}">Пропустить трек${skip.need > 1 ? ` · ${skip.n} из ${skip.need}` : ""}</button>` : ""}</div>
     ${rows.length ? `<ul>${rows.map((x) => `<li>
@@ -103,7 +108,7 @@ export function click(e) {
   const v = e.target.closest("[data-vote]"), d = e.target.closest("[data-drop]");
   if (v) send({ t: "q-vote", k: +v.dataset.vote });
   else if (d) send({ t: "q-drop", k: +d.dataset.drop });
-  else if (e.target.closest("[data-skip]") && player.current) send({ t: "skip", id: tid(player.current) });
+  else if (e.target.closest("[data-skip]") && skipId()) send({ t: "skip", id: skipId() });
   else return false;
   return true;
 }

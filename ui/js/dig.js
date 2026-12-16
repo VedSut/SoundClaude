@@ -81,13 +81,17 @@ async function more() {
   draw();
 }
 
+let leaving = null;   // the card on its way out: a second click must not skip the next one
+
 function move(like) {
   const t = deck[at];
-  if (!t || !root) return;
+  if (!t || !root || leaving === t) return;
+  leaving = t;
   remember(t);
   if (like && !h.isLiked(t)) h.like(t);
   const card = root.querySelector(".dig-card");
   const go = () => {
+    if (deck[at] !== t) return;
     if (at + 1 < deck.length) play(at + 1);
     else { player.pause(); ours = null; deck = []; more(); }
   };

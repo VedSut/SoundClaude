@@ -13,9 +13,10 @@ const info = (t) => ({
 });
 
 async function load(userId) {
-  if (user === userId && data) return;
-  user = userId;
+  if (user === userId && data?.user === userId) return;
+  user = userId; data = null;
   const d = await invoke("data_load", { name: FILE }).catch(() => null);
+  if (user !== userId) return;                          // another account came meanwhile
   data = d?.user === userId ? d : { user: userId, at: 0, tracks: {}, gone: [] };
 }
 
@@ -46,16 +47,20 @@ export function scan(userId, force = false) {
   if (busy) return busy;
   return (busy = (async () => {
     await load(userId);
-    if (!force && Date.now() - data.at < 6 * 3600e3) return 0;
+    // the account can change while this runs: everything below works on this one's data only
+    const d = data, still = () => user === userId && data === d;
+    if (!d || !still()) return 0;
+    if (!force && Date.now() - d.at < 6 * 3600e3) return 0;
     const now = await allLikes(userId);
-    const known = Object.keys(data.tracks);
+    if (!still()) return 0;
+    const known = Object.keys(d.tracks);
     if (!now.size && known.length > 3) return 0;        // an empty answer is more likely a hiccup
     let fresh = 0;
     const lost = (id, why) => {
-      const t = data.tracks[id];
-      delete data.tracks[id];
-      if (data.gone.some((g) => g.id === id)) return;
-      data.gone.unshift({ id, why, found: Date.now(), ...t });
+      const t = d.tracks[id];
+      delete d.tracks[id];
+      if (d.gone.some((g) => g.id === id)) return;
+      d.gone.unshift({ id, why, found: Date.now(), ...t });
       fresh++;
     };
     let asked = 0;
@@ -64,25 +69,26 @@ export function scan(userId, force = false) {
       asked++;
       try {
         const t = await get(`/tracks/${id}`);
-        if (user !== userId) return 0;
-        if (playable(t)) delete data.tracks[id];          // still there: the like was taken off
+        if (!still()) return 0;
+        if (playable(t)) delete d.tracks[id];          // still there: the like was taken off
         else lost(id, "blocked");
       } catch (e) {
+        if (!still()) return 0;
         if (e === "http_404") lost(id, "deleted");
         else if (e === "http_403") lost(id, "private");
         else if (e === "network" || e === "http_429") break;
       }
     }
     for (const [id, t] of now) {
-      if (playable(t)) data.tracks[id] = info(t);
-      else if (data.tracks[id]) lost(id, "blocked");
+      if (playable(t)) d.tracks[id] = info(t);
+      else if (d.tracks[id]) lost(id, "blocked");
     }
     const back = new Set([...now.values()].filter(playable).map(tid));
-    data.gone = data.gone.filter((g) => !back.has(g.id)).slice(0, 500);
-    data.at = Date.now();
+    d.gone = d.gone.filter((g) => !back.has(g.id)).slice(0, 500);
+    d.at = Date.now();
     save();
     tell();
-    if (fresh) say(fresh === 1 ? `Пропал трек из лайков: ${data.gone[0].title}. Лайки → Пропали` : `Пропали треки из лайков: ${fresh}. Лайки → Пропали`);
+    if (fresh) say(fresh === 1 ? `Пропал трек из лайков: ${d.gone[0].title}. Лайки → Пропали` : `Пропали треки из лайков: ${fresh}. Лайки → Пропали`);
     return fresh;
   })().finally(() => { busy = null; }));
 }
@@ -123,7 +129,7 @@ const day = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
 /** Draws the "gone" tab into `body`. `rows(tracks)` makes ordinary track rows. */
 export function render(body, userId, rows, alive) {
   const draw = () => {
-    if (!alive()) return;
+    if (!alive() || data?.user !== userId) return;
     body.innerHTML = `<div class="gone-bar"><p>${data.gone.length
       ? "Эти треки были у вас в лайках, но на SoundCloud их больше не послушать."
       : "Пока всё на месте. SoundClaude запоминает ваши лайки, и если трек удалят или закроют, он появится здесь."}</p>
@@ -136,7 +142,7 @@ export function render(body, userId, rows, alive) {
         <div class="gone-found"></div></li>`).join("")}</ul>`;
   };
   body.onclick = async (e) => {
-    const li = e.target.closest("[data-gone]"), g = li && data.gone.find((x) => x.id === li.dataset.gone);
+    const li = e.target.closest("[data-gone]"), g = li && data?.user === userId && data.gone.find((x) => x.id === li.dataset.gone);
     if (e.target.closest("[data-rescan]")) {
       const b = e.target.closest("[data-rescan]");
       b.disabled = true; b.textContent = "Проверяю…";
