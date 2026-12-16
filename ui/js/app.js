@@ -1468,14 +1468,17 @@ document.addEventListener("click", (e) => {
   if (open) openExternal(open);
 });
 
-const vol = $(".volume input");
+// the same control sits in the bottom bar and in the full-window player
 function syncVolume() {
   const v = player.muted ? 0 : player.volume;
-  vol.value = v;
-  vol.style.setProperty("--v", v * 100 + "%");
-  $(".volume").classList.toggle("muted", player.muted || player.volume === 0);
+  for (const box of $$(".volume")) {
+    const vol = box.querySelector("input");
+    vol.value = v;
+    vol.style.setProperty("--v", v * 100 + "%");
+    box.classList.toggle("muted", player.muted || player.volume === 0);
+  }
 }
-vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
+for (const vol of $$(".volume input")) vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
 syncVolume();
 
 sound.apply(player);

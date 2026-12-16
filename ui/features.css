@@ -167,3 +167,5 @@ dialog.clip[open] { display: flex; gap: 24px; align-items: center; max-width: ca
   background: var(--signal); color: #fff; font-size: 10.5px; font-weight: 600; line-height: 17px; text-align: center;
   font-variant-numeric: tabular-nums; pointer-events: none; }
 .tg-count[hidden] { display: none; }
+.stage-volume { margin-left: 10px; }
+@media (max-width: 1180px) { .stage-volume input { width: 64px; } }
