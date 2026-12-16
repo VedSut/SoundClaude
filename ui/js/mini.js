@@ -26,7 +26,13 @@ function waveBase() { return getComputedStyle(document.documentElement).getPrope
 const wave = new Wave($(".m-wave"), { bar: 2.5, gap: 1.6, minH: 2, interactive: true,
   colors: { base: waveBase(), played: "#FF5500", hover: "rgba(255,85,0,.45)" },
   onSeek: (p) => send("seek", p) });
-document.addEventListener("themechange", () => { wave.colors.base = waveBase(); wave.draw(); });
+document.addEventListener("themechange", () => { paintWave(); });
+function paintWave() {
+  const signal = getComputedStyle(document.documentElement).getPropertyValue("--signal").trim();
+  Object.assign(wave.colors, { base: waveBase(), played: signal, hover: signal + "80" });
+  wave.draw();
+}
+paintWave();
 
 let current = null;      // id of the shown track
 let duration = 0;
@@ -140,6 +146,16 @@ addEventListener("keydown", (e) => {
   else if (e.key === "Escape") full();
 });
 
+// a few words in place of the artist: this window has no toasts
+let noteTimer, noteOver = null;
+function showNote(text) {
+  const el = $(".m-artist");
+  noteOver ??= { id: current, text: el.textContent };
+  el.textContent = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { if (noteOver.id === current) el.textContent = noteOver.text; noteOver = null; }, 2800);
+}
+
 // remember where the user put the card
 if (T) {
   const win = T.window.getCurrentWindow();
@@ -152,6 +168,7 @@ if (T) {
   T.event.listen("pstate", (e) => showState(e.payload));
   T.event.listen("ptime", (e) => showTime(e.payload));
   T.event.listen("pvol", (e) => showVolume(e.payload));
+  T.event.listen("pnote", (e) => showNote(e.payload));
   // replay the entrance whenever the window is shown again
   T.event.listen("mini-shown", () => {
     syncPin();

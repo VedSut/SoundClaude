@@ -6,6 +6,8 @@
   <title>SoundClaude</title>
   <script src="js/theme.js"></script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="features.css">
+  <link rel="stylesheet" href="themes.css">
   <script src="vendor/hls.light.min.js" defer></script>
   <script type="module" src="js/app.js"></script>
 </head>
@@ -29,6 +31,7 @@
         <input id="search-input" type="search" placeholder="Треки и исполнители" autocomplete="off" spellcheck="false">
         <kbd>Ctrl K</kbd>
       </label>
+      <button class="upd-pill" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg><span>Обновить</span></button>
       <div class="win" role="group" aria-label="Окно">
         <button type="button" data-win="min" aria-label="Свернуть"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
         <button type="button" data-win="max" aria-label="Развернуть"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
@@ -61,6 +64,7 @@
           </div>
           <p class="login-note">Приложению не нужны ключи и регистрация. Оно читает только вашу сессию SoundCloud из этого окна.</p>
           <p class="login-error" role="alert" hidden></p>
+          <p class="login-note login-hint" role="status" hidden>Уже вошли в SoundCloud в этом браузере, а окно не закрывается? Значит, приложение не нашло там вашу сессию. Нажмите «Отменить» и войдите по коду сессии ниже, или выберите другой браузер.</p>
           <button id="token-toggle" class="link token-toggle" type="button" aria-expanded="false" aria-controls="token-form">Войти по коду сессии</button>
           <form id="token-form" class="token-form" hidden>
             <ol class="token-steps">
@@ -69,7 +73,7 @@
               <li>Скопируйте значение строки <b>oauth_token</b> и вставьте сюда.</li>
             </ol>
             <div class="token-row">
-              <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="2-123456-…" aria-label="Код сессии oauth_token">
+              <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="eyJ…" aria-label="Код сессии oauth_token">
               <button class="btn btn-signal" type="submit"><span class="btn-label">Войти</span></button>
             </div>
             <p class="token-note">Код даёт доступ к вашему аккаунту. Вставляйте его только сюда и никому не отправляйте.</p>
@@ -84,6 +88,7 @@
       <a href="#/feed" data-route="feed"><svg viewBox="0 0 24 24"><path d="M4 12h3l2-6 4 12 2-6h5"/></svg>Лента</a>
       <a href="#/likes" data-route="likes"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>Лайки</a>
       <a href="#/playlists" data-route="playlists"><svg viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="M20 16.5V7l-2 .8"/></svg>Плейлисты</a>
+      <a href="#/offline" data-route="offline"><svg viewBox="0 0 24 24"><path d="M12 4v10m-4-4 4 4 4-4M5 19h14"/></svg>Офлайн</a>
       <a href="#/search" data-route="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>Поиск</a>
       <a href="#/stats" data-route="stats"><svg viewBox="0 0 24 24"><path d="M5 19v-6M10 19V9M15 19v-8M20 19V5"/></svg>Статистика</a>
       <a href="#/settings" data-route="settings" class="side-settings"><svg viewBox="0 0 24 24"><path d="M5 7h8M17 7h2M5 17h2M11 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Настройки</a>
@@ -102,7 +107,7 @@
         <div class="rail-title"></div>
         <button class="rail-artist link" type="button"></button>
       </div>
-      <div class="rail-bar"><h2 class="rail-head">Далее</h2><button class="rail-clear link" type="button" hidden>Очистить</button></div>
+      <div class="rail-bar"><h2 class="rail-head">Далее</h2><span class="rail-tools"><button class="rail-save rail-clear link" type="button" title="Сохранить очередь в плейлист">Сохранить</button><button class="rail-clear rail-drop link" type="button" hidden>Очистить</button></span></div>
       <ol class="rail-queue"></ol>
       <p class="rail-empty">Включите трек или плейлист, и здесь появится очередь.</p>
     </aside>
@@ -130,6 +135,7 @@
           <button type="button" class="icon-btn mode-btn repeat-btn" data-act="repeat" aria-label="Повтор: выключен" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 11V9.5A2.5 2.5 0 0 1 7.5 7H19l-2.5-2.5M19 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5l2.5 2.5"/></svg><b class="repeat-one">1</b></button>
         </div>
         <div class="dock-end">
+          <button type="button" class="icon-btn ab-btn" data-act="loop" aria-pressed="false" aria-label="Повтор куска трека" title="Повтор куска трека: нажмите в начале и в конце. Или Shift и мышью по волне"><b>A–B</b></button>
           <button type="button" class="icon-btn speed-btn" data-act="speed" aria-haspopup="menu" aria-pressed="false"><b>1×</b></button>
           <button type="button" class="icon-btn sleep-btn" data-act="sleep" aria-label="Таймер сна" aria-haspopup="menu" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z"/></svg><b class="sleep-left"></b></button>
           <button type="button" class="icon-btn rail-btn" data-act="rail" aria-label="Очередь" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 11h12M4 16h7"/><path d="m15 14 5 3-5 3Z" class="fill"/></svg></button>
@@ -145,6 +151,8 @@
     <!-- Full-window now playing -->
     <section id="stage" class="stage" hidden aria-label="Сейчас играет">
       <button class="stage-close icon-btn" type="button" aria-label="Свернуть плеер"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <canvas class="stage-viz" hidden></canvas>
+      <div class="stage-lyrics" hidden></div>
       <div class="stage-top">
         <img class="stage-art" alt="">
         <div class="stage-meta">
@@ -159,6 +167,11 @@
           <button type="button" class="play-btn play-btn-xl" data-act="toggle" aria-label="Слушать"><svg viewBox="0 0 24 24"><path class="pp" d="M8 5.5v13l10.5-6.5z"/></svg></button>
           <button type="button" class="icon-btn" data-act="next" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M17 5v14"/><path d="M6 6l8.5 6L6 18Z" class="fill"/></svg></button>
           <span class="time cur">0:00</span><span class="time-sep">/</span><span class="time dur">0:00</span>
+          <span class="stage-tools">
+            <button type="button" class="chip ab-btn" data-act="loop" aria-pressed="false" title="Повтор куска трека: нажмите в начале и в конце. Или Shift и мышью по волне"><b>A–B</b></button>
+            <button type="button" class="chip" id="viz-btn" aria-pressed="false">Визуализатор</button>
+            <button type="button" class="chip" id="lyrics-btn" aria-pressed="false" title="Из описания трека или с lrclib.net">Текст</button>
+          </span>
         </div>
         <div class="stage-wave-box"><div class="c-bubble" aria-hidden="true"></div><canvas id="stage-wave"></canvas><div class="c-marks"></div></div>
       </div>

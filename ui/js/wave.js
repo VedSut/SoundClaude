@@ -44,6 +44,9 @@ export class Wave {
     this.minH = o.minH ?? 2;
     this.colors = Object.assign({ base: "#AEB4BD", played: "#FF5500", hover: "#FFB892" }, o.colors);
     this.onSeek = o.onSeek;
+    this.onRegion = null;     // (a, b) in 0..1: Shift + drag marks a part
+    this.region = null;       // { a, b }; b null: only the start is marked
+    this.select = null;
     this.peaks = [];
     this.springs = [];
     this.lift = [];
@@ -110,6 +113,8 @@ export class Wave {
     if (!this.raf) this.draw();
   }
 
+  setRegion(r) { this.region = r; if (!this.raf) this.draw(); }
+
   bind() {
     const pos = (e) => {
       const r = this.c.getBoundingClientRect();
@@ -117,15 +122,25 @@ export class Wave {
     };
     this.c.addEventListener("pointermove", (e) => {
       this.hover = pos(e);
-      if (this.dragging) this.progress = this.hover;
+      if (this.select != null) this.region = { a: Math.min(this.select, this.hover), b: Math.max(this.select, this.hover) };
+      else if (this.dragging) this.progress = this.hover;
       this.updateLift(); this.kick();
     });
     this.c.addEventListener("pointerleave", () => { if (!this.dragging) { this.hover = -1; this.updateLift(); this.kick(); } });
     this.c.addEventListener("pointerdown", (e) => {
-      this.dragging = true; this.c.setPointerCapture(e.pointerId);
+      this.c.setPointerCapture(e.pointerId);
+      if (e.shiftKey && this.onRegion) { this.select = pos(e); this.before = this.region; return; }
+      this.dragging = true;
       this.hover = this.progress = pos(e); this.updateLift(); this.kick();
     });
     const end = (e) => {
+      if (this.select != null) {
+        const a = this.select, b = pos(e);
+        this.select = null;
+        this.setRegion(this.before);
+        if (e.type === "pointerup" && Math.abs(b - a) > 0.005) this.onRegion(Math.min(a, b), Math.max(a, b));
+        return;
+      }
       if (!this.dragging) return;
       this.dragging = false;
       const p = pos(e);
@@ -181,9 +196,10 @@ export class Wave {
     const bw = Math.max(1, Math.min(this.bar, step - this.gap * 0.6));
     const playedX = this.progress * w;
     const hoverX = this.hover >= 0 ? this.hover * w : -1;
-    ctx.globalAlpha = this.alpha;
+    const reg = this.region;
     for (let i = 0; i < n; i++) {
       const x = i * step + (step - bw) / 2;
+      ctx.globalAlpha = this.alpha * (reg && reg.b != null && ((i + 0.5) / n < reg.a || (i + 0.5) / n > reg.b) ? 0.32 : 1);
       const v = Math.max(0, this.springs[i].x) * (1 + (this.lift[i] ? this.lift[i].x : 0));
       const bh = Math.max(this.minH, Math.min(h, v * h));
       const y = (h - bh) / 2;
@@ -191,6 +207,11 @@ export class Wave {
       ctx.fillStyle = cx <= playedX ? this.colors.played
         : (hoverX >= 0 && cx <= hoverX ? this.colors.hover : this.colors.base);
       roundBar(ctx, x, y, bw, bh);
+    }
+    ctx.globalAlpha = this.alpha;
+    if (reg) {
+      ctx.fillStyle = this.colors.played;
+      for (const p of reg.b == null ? [reg.a] : [reg.a, reg.b]) ctx.fillRect(Math.min(w - 2, Math.max(0, p * w - 1)), 0, 2, h);
     }
     ctx.globalAlpha = 1;
   }

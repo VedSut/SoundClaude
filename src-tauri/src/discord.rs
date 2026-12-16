@@ -42,6 +42,17 @@ pub struct Playing {
     end: u64,
     /// Playback speed.
     rate: f64,
+    /// What the user lets the status show.
+    #[serde(default = "yes")]
+    cover: bool,
+    #[serde(default = "yes")]
+    button: bool,
+    #[serde(default = "yes")]
+    timer: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 enum Msg {
@@ -99,6 +110,10 @@ fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Probably at most 32 bytes (a Cyrillic letter takes two): with a longer one Discord on this
+/// computer still shows the status, but nobody else gets it.
+const BUTTON: &str = "С этой секунды";
+
 /// The mark SoundCloud links use to start from a given moment: `#t=1%3A23`.
 /// With a bare colon the site ignores it and starts from the beginning.
 fn moment(p: &Playing, now: u64) -> String {
@@ -117,16 +132,18 @@ fn activity(p: &Playing, now: u64) -> Value {
         "state": text(&p.artist),
         "instance": false,
     });
-    if p.end > p.start {
+    if p.timer && p.end > p.start {
         a["timestamps"] = json!({ "start": p.start, "end": p.end });
     }
-    if let Some(art) = link(&p.art, "sndcdn.com") {
+    if let Some(art) = link(&p.art, "sndcdn.com").filter(|_| p.cover) {
         a["assets"] = json!({ "large_image": art });
     }
     if let Some(url) = link(&p.url, "soundcloud.com") {
         let url = url + &moment(p, now);
         a["details_url"] = json!(url); // the title is a link too
-        a["buttons"] = json!([{ "label": "Слушать с этого момента", "url": url }]);
+        if p.button {
+            a["buttons"] = json!([{ "label": BUTTON, "url": url }]);
+        }
     }
     a
 }
@@ -329,11 +346,16 @@ mod tests {
 
     #[test]
     fn links_carry_the_moment() {
-        let p = |rate| Playing { title: "a".into(), artist: "b".into(), art: String::new(), url: "https://soundcloud.com/a/b?x=1".into(), start: 1_000, end: 9_000_000, rate };
+        let p = |rate| Playing { title: "a".into(), artist: "b".into(), art: String::new(), url: "https://soundcloud.com/a/b?x=1".into(), start: 1_000, end: 9_000_000, rate, cover: true, button: true, timer: true };
         assert_eq!(activity(&p(1.0), 84_000)["buttons"][0]["url"], "https://soundcloud.com/a/b#t=1%3A23");
         assert_eq!(moment(&p(2.0), 11_000), "#t=0%3A20");
         assert_eq!(moment(&p(1.0), 3_724_000), "#t=1%3A02%3A03");
         assert_eq!(moment(&p(1.0), 0), "#t=0%3A00");
+    }
+
+    #[test]
+    fn button_fits_in_32_bytes() {
+        assert!(BUTTON.len() <= 32);
     }
 
     #[test]

@@ -3,6 +3,9 @@
 
 import { invoke, tid, art, playable } from "./api.js";
 import { Engine, Deck, Loudness } from "./audio.js";
+import { stream } from "./offline.js";
+
+const discard = (s) => { if (s?.url?.startsWith("blob:")) URL.revokeObjectURL(s.url); };
 
 function shuffled(list) {
   const a = list.slice();
@@ -43,13 +46,16 @@ export class Player extends EventTarget {
     this.fade = 1;              // sleep timer fade, on top of the chosen volume
     this.crossfade = 0;         // seconds; 0: the next track starts right at the end
     this.rate = 1;
+    this.fx = null;             // null | "slowed" | "nightcore"
+    this.loop = null;           // { a, b } seconds; b is null while only the start is marked
+    this.loopTimer = 0;
     this.armed = 0;             // timer of the coming transition
     this.applyVolume();
 
     for (const d of this.decks) {
       // only the playing deck speaks for the player
       const on = (ev, fn) => d.audio.addEventListener(ev, () => { if (this.deck === d) fn(d.audio); });
-      on("timeupdate", () => { this.emit("time"); this.prepare(); });
+      on("timeupdate", () => { this.keepLoop(); this.emit("time"); this.prepare(); });
       on("durationchange", () => this.emit("time"));
       on("play", () => this.emit("state"));
       on("pause", () => { this.engine.rest(); this.emit("state"); });
@@ -60,7 +66,11 @@ export class Player extends EventTarget {
         if (this.startAt > 0) a.currentTime = this.startAt;
         this.startAt = null;
       });
-      on("ended", () => { if (this.attached) this.next(true); });
+      on("ended", () => {
+        if (!this.attached) return;
+        if (this.loop?.b != null) { this.audio.currentTime = this.loop.a; this.play().catch(() => {}); return; }
+        this.next(true);
+      });
       on("error", () => { if (this.current && this.attached) this.lost(); });
     }
     setInterval(() => this.listen(), 1000);
@@ -78,6 +88,37 @@ export class Player extends EventTarget {
   get audio() { return this.deck.audio; }
   get spare() { return this.decks[this.deck === this.decks[0] ? 1 : 0]; }
   play() { this.engine.wake(); return this.audio.play(); }
+
+  // ------------------------------------------------------------ A-B loop
+  /** Repeats a..b seconds of the current track; b = null only marks the start. */
+  setLoop(a, b = null) {
+    const d = this.duration;
+    if (!this.current || !d) return;
+    if (b == null) this.loop = { a: Math.max(0, Math.min(a, d - 1)), b: null };
+    else {
+      [a, b] = [Math.max(0, Math.min(a, b)), Math.min(d - 0.3, Math.max(a, b))];
+      if (b - a < 0.8) return;
+      this.loop = { a, b };
+      clearTimeout(this.armed); this.armed = 0;
+      if (this.spare.track && !this.spare.tail) this.spare.release();
+      if (this.time < a || this.time >= b) this.setTime(a);
+    }
+    clearInterval(this.loopTimer);
+    if (b != null) this.loopTimer = setInterval(() => this.keepLoop(), 40);
+    this.emit("loop");
+  }
+
+  clearLoop() {
+    clearInterval(this.loopTimer);
+    if (!this.loop) return;
+    this.loop = null;
+    this.emit("loop");
+  }
+
+  keepLoop() {
+    const l = this.loop;
+    if (l?.b != null && this.playing && this.startAt == null && this.audio.currentTime >= l.b) this.audio.currentTime = l.a;
+  }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
@@ -195,6 +236,15 @@ export class Player extends EventTarget {
     this.emit("queue");
   }
 
+  /** Takes everything that matches out of what is still to play. */
+  drop(match) {
+    const gone = new Set(this.queue.filter((t, i) => i > this.index && match(t)));
+    if (!gone.size) return;
+    this.queue = this.queue.filter((t) => !gone.has(t));
+    if (this.original) this.original = this.original.filter((t) => !gone.has(t));
+    this.emit("queue");
+  }
+
   move(from, to) {
     if (from === to || Math.min(from, to) <= this.index || Math.max(from, to) >= this.queue.length) return;
     const [t] = this.queue.splice(from, 1);
@@ -216,6 +266,7 @@ export class Player extends EventTarget {
     const t = this.queue[i];
     if (!t) return;
     this.token++;
+    this.clearLoop();
     this.index = i;
     this.current = t;
     this.attached = false;
@@ -262,8 +313,8 @@ export class Player extends EventTarget {
         this.spare.release();
         this.audio.pause();
         this.deck.full();
-        const s = await invoke("resolve_stream", { id: tid(t) });
-        if (token !== this.token) return;
+        const s = await stream(t);
+        if (token !== this.token) { discard(s); return; }
         this.deck.track = t;
         this.deck.attach(s, () => { if (this.deck.track === t && this.current === t) this.lost(); });
         this.attached = true;
@@ -280,7 +331,7 @@ export class Player extends EventTarget {
       this.attached = false;
       this.emit("state");
       // music that runs by itself steps over a track that will not play
-      if (auto && ["no_stream", "http_403", "http_404"].includes(code) && ++this.failures < 5) { this.next(true); return; }
+      if (auto && ["no_stream", "http_403", "http_404", ...(navigator.onLine ? [] : ["network"])].includes(code) && ++this.failures < 5) { this.next(true); return; }
       this.emit("error", code);
     }
   }
@@ -304,7 +355,7 @@ export class Player extends EventTarget {
 
   /** Runs while playing: loads the next track ahead, then hands over on time. */
   prepare() {
-    if (!this.attached || this.startAt != null) return;
+    if (!this.attached || this.startAt != null || this.loop?.b != null) return;
     const left = (this.duration - this.time) / this.rate;
     const auto = this.repeat !== "one" && !this.stopAfter;
     const next = auto ? this.queue[this.upcoming(1)[0]] : null;
@@ -314,8 +365,8 @@ export class Player extends EventTarget {
     if (!d.track) {
       if (this.unready === next) return;                   // failed once: the usual path will deal with it
       d.track = next;
-      invoke("resolve_stream", { id: tid(next) }).then((s) => {
-        if (d.track !== next || this.deck === d) return;
+      stream(next).then((s) => {
+        if (d.track !== next || this.deck === d) { discard(s); return; }
         d.attach(s, () => { if (this.deck === d) this.lost(); else { this.unready = next; d.release(); } });
       }).catch(() => { if (d.track === next && this.deck !== d) { this.unready = next; d.release(); } });
       return;
@@ -331,7 +382,21 @@ export class Player extends EventTarget {
 
   setCrossfade(sec) { this.crossfade = sec; }
 
+  /** Slowed + reverb and nightcore: speed and pitch move together. */
+  setFx(fx) {
+    const F = { slowed: [0.85, 0.42], nightcore: [1.25, 0] }[fx];
+    this.fx = F ? fx : null;
+    for (const d of this.decks) d.audio.preservesPitch = !F;
+    this.engine.setReverb(F ? F[1] : 0);
+    this.applyRate(F ? F[0] : 1);
+  }
+
   setRate(r) {
+    if (this.fx) { this.fx = null; for (const d of this.decks) d.audio.preservesPitch = true; this.engine.setReverb(0); }
+    this.applyRate(r);
+  }
+
+  applyRate(r) {
     this.rate = r;
     for (const d of this.decks) { d.audio.defaultPlaybackRate = r; d.audio.playbackRate = r; }
     this.emit("rate");
@@ -423,6 +488,8 @@ export class Player extends EventTarget {
   setTime(s) {
     if (!this.current) return;
     s = Math.max(0, Math.min(this.duration - 0.25, s));
+    // seeking out of the repeated part means the user is done with it
+    if (this.loop?.b != null && (s < this.loop.a - 0.5 || s > this.loop.b + 0.5)) this.clearLoop();
     clearTimeout(this.armed); this.armed = 0;
     if (this.startAt != null) this.startAt = s; else this.audio.currentTime = s;
     this.emit("time");
@@ -447,6 +514,7 @@ export class Player extends EventTarget {
 
   stop() {
     this.token++;
+    this.clearLoop();
     clearTimeout(this.armed); this.armed = 0;
     this.attached = false;
     this.decks.forEach((d) => d.release());

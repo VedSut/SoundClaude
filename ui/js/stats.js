@@ -33,6 +33,9 @@ export function watch(player) {
   player.addEventListener("state", () => { if (!player.playing) save(); });
 }
 
+/** Every track listened to in this app, for searching. */
+export async function heard() { await loading; return Object.values(data.tracks); }
+
 export async function clear() { await loading; data = { days: {}, tracks: {} }; await invoke("data_save", { name: "stats", value: data }); }
 
 /** Everything the page shows for "week" | "month" | "all". */

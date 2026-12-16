@@ -74,13 +74,17 @@ export function bind(root, player) {
 
 const rateText = (r) => String(r).replace(".", ",") + "×";
 export function speedMenu(player, btn) {
-  openMenu([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => ({
-    label: r === 1 ? "Обычная скорость" : rateText(r), checked: player.rate === r, run: () => player.setRate(r),
-  })), btn, "Скорость");
+  openMenu([
+    { label: "Замедленно, с эхом", checked: player.fx === "slowed", run: () => player.setFx("slowed") },
+    { label: "Nightcore", checked: player.fx === "nightcore", run: () => player.setFx("nightcore") },
+    ...[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r, i) => ({
+      label: r === 1 ? "Обычная скорость" : rateText(r), sep: !i, checked: !player.fx && player.rate === r, run: () => player.setRate(r),
+    })),
+  ], btn, "Скорость");
 }
 export function syncSpeed(player, btn) {
   btn.querySelector("b").textContent = rateText(player.rate);
   btn.setAttribute("aria-pressed", player.rate !== 1);
-  btn.title = `Скорость: ${rateText(player.rate)}`;
+  btn.title = player.fx === "slowed" ? "Замедленно, с эхом" : player.fx === "nightcore" ? "Nightcore" : `Скорость: ${rateText(player.rate)}`;
   btn.setAttribute("aria-label", btn.title);
 }

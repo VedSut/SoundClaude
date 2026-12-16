@@ -1,6 +1,9 @@
 mod api;
 mod auth;
 mod discord;
+mod extras;
+mod offline;
+mod overlay;
 mod store;
 
 use api::{Sc, Stream};
@@ -197,8 +200,12 @@ fn mini_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(w) = app.get_webview_window("mini") {
         return Ok(w);
     }
-    WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
-        .title("SoundClaude")
+    let mut b = WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()));
+    // WebView2 refuses a second window whose arguments differ from the first one's
+    if let Some(args) = app.config().app.windows.first().and_then(|c| c.additional_browser_args.clone()) {
+        b = b.additional_browser_args(&args);
+    }
+    b.title("SoundClaude")
         .inner_size(MINI_W, MINI_H)
         .decorations(false)
         .transparent(true)
@@ -320,7 +327,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
-        "stats" | "loudness" | "playlists" => Ok(sc.dir.join(format!("{name}.json"))),
+        "stats" | "loudness" | "playlists" | "blocked" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }
@@ -458,6 +465,7 @@ pub fn run() {
         // running one back from the tray instead of opening a second player.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| restore_from_tray(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
@@ -467,6 +475,16 @@ pub fn run() {
             app.manage(Sc::new(dir));
             app.manage(discord::Discord::new(app.handle().clone()));
             build_tray(app)?;
+            // Asks the UI to look for new tracks of followed artists. From
+            // here, because timers in a hidden page are slowed down.
+            let ticker = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(40));
+                loop {
+                    let _ = ticker.emit("releases-tick", ());
+                    std::thread::sleep(std::time::Duration::from_secs(20 * 60));
+                }
+            });
             // The main window starts hidden so it never flashes before the UI
             // decides between it and the mini player; show it anyway if the UI
             // has not done so in a few seconds.
@@ -497,6 +515,9 @@ pub fn run() {
         // Closing hides to the tray; with that off, closing any window quits.
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
+                if w.label() == "overlay" {
+                    return;
+                }
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                     api.prevent_close();
                     if let Some(ww) = w.app_handle().get_webview_window(w.label()) {
@@ -537,7 +558,22 @@ pub fn run() {
             data_load,
             data_save,
             hotkeys_set,
-            update_install
+            update_install,
+            offline::offline_save,
+            offline::offline_list,
+            offline::offline_read,
+            offline::offline_remove,
+            overlay::overlay_show,
+            overlay::overlay_get,
+            extras::resolve_link,
+            extras::lyrics_search,
+            extras::lastfm_status,
+            extras::lastfm_start,
+            extras::lastfm_finish,
+            extras::lastfm_disconnect,
+            extras::lastfm_send,
+            extras::notify,
+            extras::save_picture
         ])
         .run(tauri::generate_context!())
         .expect("error while running SoundClaude");

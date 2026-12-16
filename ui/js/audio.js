@@ -56,6 +56,42 @@ export class Engine {
     this.processed = on;
     this.bus.disconnect();
     this.bus.connect(on ? this.pre : this.master);
+    if (this.scope) this.bus.connect(this.scope);     // disconnect() dropped it too
+    if (this.wetOn) this.bus.connect(this.verb);
+  }
+
+  /** Echo of a large room on top of the sound; 0 switches it off. */
+  setReverb(amount) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (amount && !this.verb) {
+      const len = Math.round(ctx.sampleRate * 2.8), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      }
+      this.verb = ctx.createConvolver(); this.verb.buffer = ir;
+      this.wet = ctx.createGain(); this.wet.gain.value = 0;
+      this.verb.connect(this.wet).connect(this.master);
+    }
+    if (!this.verb) return;
+    clearTimeout(this.dry);
+    this.wet.gain.setTargetAtTime(amount, t, 0.08);
+    if (amount && !this.wetOn) { this.wetOn = true; this.bus.connect(this.verb); }
+    else if (!amount && this.wetOn) {
+      // a convolver costs CPU: take it out once the fade is over
+      this.dry = setTimeout(() => { this.wetOn = false; try { this.bus.disconnect(this.verb); } catch {} }, 800);
+    }
+  }
+
+  /** A side branch the visualizer listens on; made when first asked for. */
+  tap() {
+    if (!this.scope) {
+      this.scope = this.ctx.createAnalyser();
+      this.scope.fftSize = 1024;
+      this.scope.smoothingTimeConstant = 0.7;
+      this.bus.connect(this.scope);
+    }
+    return this.scope;
   }
 
   setEq(gains) {
@@ -107,7 +143,9 @@ export class Deck {
 
   attach(s, onLost) {
     this.hls?.destroy(); this.hls = null;
+    this.freeBlob();
     this.attached = true;
+    if (s.url.startsWith("blob:")) this.blob = s.url;
     if (s.kind !== "hls") { this.audio.src = s.url; return; }
     if (!window.Hls?.isSupported()) throw "no_hls";
     const hls = this.hls = new window.Hls({
@@ -122,12 +160,15 @@ export class Deck {
     hls.attachMedia(this.audio);
   }
 
+  freeBlob() { if (this.blob) { URL.revokeObjectURL(this.blob); this.blob = null; } }
+
   release() {
     clearTimeout(this.tail); this.tail = 0;
     this.track = null; this.attached = false;
     this.audio.pause();
     this.hls?.destroy(); this.hls = null;
     if (this.audio.hasAttribute("src")) { this.audio.removeAttribute("src"); this.audio.load(); }
+    this.freeBlob();
     this.full();
   }
 

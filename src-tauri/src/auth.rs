@@ -171,7 +171,8 @@ fn clean_token(raw: &str) -> Option<String> {
     }
     let t = t.split(';').next()?.trim();
     let ok = t.len() >= 16
-        && t.len() <= 200
+        // old tokens are 2-123-…, current ones are JWTs of ~900 characters
+        && t.len() <= 4096
         && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
     ok.then(|| t.to_string())
 }
@@ -276,24 +277,54 @@ fn copy_db(db: &Path, scratch: &Path) -> Option<PathBuf> {
 // ------------------------------------------------------------------ Firefox
 
 fn firefox_token(tmp_base: &Path) -> Option<String> {
-    let profile = firefox_default_profile()?;
-    let copy = copy_db(&profile.join("cookies.sqlite"), &tmp_base.join("tmp-ff"))?;
-    let token = (|| {
-        let conn = rusqlite::Connection::open(&copy).ok()?;
-        conn.query_row(
-            "SELECT value FROM moz_cookies WHERE name='oauth_token' AND host LIKE '%soundcloud.com' AND value<>'' ORDER BY lastAccessed DESC LIMIT 1",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-    })();
-    let _ = std::fs::remove_dir_all(tmp_base.join("tmp-ff"));
-    token.filter(|t| !t.is_empty())
+    // Every profile, not just the one profiles.ini calls default: with several
+    // installs, a reinstall or the new profile manager that guess picks a
+    // stale profile and sign-in then waits forever. The freshest cookie wins.
+    let scratch = tmp_base.join("tmp-ff");
+    let best = firefox_profiles()
+        .into_iter()
+        .filter_map(|dir| {
+            let copy = copy_db(&dir.join("cookies.sqlite"), &scratch)?;
+            let row = (|| {
+                let conn = rusqlite::Connection::open(&copy).ok()?;
+                conn.query_row(
+                    "SELECT value, lastAccessed FROM moz_cookies WHERE name='oauth_token' AND host LIKE '%soundcloud.com' AND value<>'' ORDER BY lastAccessed DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .ok()
+            })();
+            let _ = std::fs::remove_dir_all(&scratch);
+            row
+        })
+        .max_by_key(|(_, at)| *at);
+    best.map(|(t, _)| t).filter(|t| !t.is_empty())
 }
 
-/// The Firefox profile currently in use, from profiles.ini.
-fn firefox_default_profile() -> Option<PathBuf> {
-    firefox_bases().into_iter().find_map(|base| firefox_profile_in(&base))
+/// Every Firefox profile folder that has cookies: the ones profiles.ini
+/// lists (relative or absolute) and whatever sits in Profiles\.
+fn firefox_profiles() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for base in firefox_bases() {
+        if let Ok(ini) = std::fs::read_to_string(base.join("profiles.ini")) {
+            for line in ini.lines() {
+                let Some((k, v)) = line.trim().split_once('=') else { continue };
+                if matches!(k.trim(), "Path" | "Default") && !v.trim().is_empty() {
+                    // [Install*] Default= and [Profile*] Path= both name a folder
+                    out.push(base.join(v.trim().replace('/', "\\")));
+                }
+            }
+        }
+        if let Ok(dir) = std::fs::read_dir(base.join("Profiles")) {
+            out.extend(dir.flatten().map(|e| e.path()));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|d| {
+        d.join("cookies.sqlite").is_file()
+            && seen.insert(std::fs::canonicalize(d).unwrap_or_else(|_| d.clone()))
+    });
+    out
 }
 
 /// Where Firefox keeps profiles.ini: %APPDATA%, or for the Microsoft Store
@@ -308,61 +339,6 @@ fn firefox_bases() -> Vec<PathBuf> {
         }
     }
     out
-}
-
-fn firefox_profile_in(base: &Path) -> Option<PathBuf> {
-    let ini = std::fs::read_to_string(base.join("profiles.ini")).ok()?;
-
-    let mut section = String::new();
-    let mut install_default: Option<String> = None;
-    let mut profile_default: Option<String> = None;
-    let mut cur_path: Option<String> = None;
-    let mut cur_is_default = false;
-    let mut first_path: Option<String> = None;
-
-    let flush = |section: &str, cur_path: &Option<String>, is_default: bool,
-                 profile_default: &mut Option<String>| {
-        if section.starts_with("Profile") {
-            if let Some(p) = cur_path {
-                if is_default && profile_default.is_none() {
-                    *profile_default = Some(p.clone());
-                }
-            }
-        }
-    };
-
-    for line in ini.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            flush(&section, &cur_path, cur_is_default, &mut profile_default);
-            section = line.trim_matches(['[', ']']).to_string();
-            cur_path = None;
-            cur_is_default = false;
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else { continue };
-        let (k, v) = (k.trim(), v.trim());
-        match (section.starts_with("Install"), section.starts_with("Profile"), k) {
-            (true, _, "Default") => install_default = Some(v.to_string()),
-            (_, true, "Path") => {
-                cur_path = Some(v.to_string());
-                if first_path.is_none() {
-                    first_path = Some(v.to_string());
-                }
-            }
-            (_, true, "Default") => cur_is_default = v == "1",
-            _ => {}
-        }
-    }
-    flush(&section, &cur_path, cur_is_default, &mut profile_default);
-
-    for candidate in [install_default, profile_default, first_path].into_iter().flatten() {
-        let dir = base.join(candidate.replace('/', "\\"));
-        if dir.join("cookies.sqlite").exists() {
-            return Some(dir);
-        }
-    }
-    None
 }
 
 // ------------------------------------------------------------------ Chromium
@@ -490,6 +466,8 @@ mod tests {
         assert_eq!(clean_token(&format!("OAuth {t}")).as_deref(), Some(t));
         assert_eq!(clean_token(&format!("\"{t}\"")).as_deref(), Some(t));
         assert_eq!(clean_token("nonsense"), None);
+        let jwt = format!("eyJhbGciOiJSUzI1NiJ9.{}.{}", "a".repeat(600), "B-_c".repeat(60));
+        assert_eq!(clean_token(&format!("oauth_token={jwt}")).as_deref(), Some(jwt.as_str()));
         assert_eq!(clean_token("2-1234 5678 90ab cdef"), None);
     }
 }

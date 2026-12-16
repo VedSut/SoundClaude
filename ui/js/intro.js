@@ -37,6 +37,7 @@ export function playIntro(o) {
   const finish = () => {
     intro.remove(); canvas.remove(); skip.remove();
     body.classList.remove("intro-running", "intro-ready", "booting");
+    app.getAnimations().forEach((a) => a.cancel());   // or the circle stays, sized for the window at launch
     app.style.clipPath = "";
     if (o.target) o.target.style.visibility = "";
   };

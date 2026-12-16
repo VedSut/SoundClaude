@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="features.css">
+  <script src="js/theme.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent !important; }
+    body::before, body::after { display: none !important; }
+    .card { position: absolute; inset: 6px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 10px;
+      border-radius: 20px; background: var(--raised); border: 1px solid var(--line); color: var(--ink);
+      opacity: 0; transform: translateX(24px); transition: opacity .22s ease, transform .32s cubic-bezier(.16,1,.3,1); }
+    .card.on { opacity: 1; transform: none; }
+    .card img { width: 58px; height: 58px; border-radius: 12px; object-fit: cover; background: var(--line); flex: none; }
+    .card img:not([src]) { visibility: hidden; }
+    .txt { min-width: 0; display: grid; gap: 3px; }
+    .txt b, .txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .txt b { font: 600 14px/1.3 "Onest", sans-serif; }
+    .txt span { font: 400 12.5px/1.3 "Onest", sans-serif; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="card"><img alt=""><div class="txt"><b></b><span></span></div></div>
+  <script type="module" src="js/overlay.js"></script>
+</body>
+</html>
