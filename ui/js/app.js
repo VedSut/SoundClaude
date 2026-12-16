@@ -1845,7 +1845,6 @@ function signedIn(me) {
     .catch(() => {});
   if (!location.hash || location.hash === "#") history.replaceState(null, "", "#/feed");
   navigate(true);
-  if (!update.checked) { update.checked = true; setTimeout(() => checkUpdate(false), 8000); }
 }
 
 resume.watch(player, () => state.me?.id ?? null);
@@ -1881,6 +1880,8 @@ async function boot() {
   if (startMini) setMini(true); else invoke("show_main").catch(() => {});
 
   invoke("browsers").then(renderBrowsers).catch(() => {});
+  // also on the sign-in screen: an update may be exactly what fixes signing in
+  setTimeout(() => checkUpdate(false), 8000);
   syncPlayButtons();
   const peaks = signaturePeaks(loginWave.count);
   loginWave.setPeaks(peaks, false);

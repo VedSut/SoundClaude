@@ -29,6 +29,9 @@ pub async fn overlay_show(app: AppHandle, card: Value, force: bool) -> Result<bo
         return Ok(false);
     }
     let e = |e: tauri::Error| e.to_string();
+    // whoever has the keyboard now must still have it afterwards
+    #[cfg(windows)]
+    let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize;
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     if let Ok(mut c) = CARD.lock() {
         *c = card;
@@ -73,13 +76,23 @@ pub async fn overlay_show(app: AppHandle, card: Value, force: bool) -> Result<bo
             pos.y + (18.0 * k) as i32,
         ));
     }
-    let _ = w.set_always_on_top(true);
-    crate::park(&w, false);
+    crate::park_with(&w, false, false);
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if let Ok(h) = w.hwnd() {
+            SetWindowPos(h.0 as _, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            // creating the webview the first time can still grab the focus
+            if front != 0 && GetForegroundWindow() as isize == h.0 as isize {
+                SetForegroundWindow(front as _);
+            }
+        }
+    }
     let _ = app.emit_to("overlay", "overlay-card", ());
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(3600)).await;
         if TURN.load(Ordering::SeqCst) == turn {
-            crate::park(&w, true);
+            crate::park_with(&w, true, false);
         }
     });
     Ok(true)

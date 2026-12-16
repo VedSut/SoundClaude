@@ -174,8 +174,29 @@ fn autostart(app: AppHandle, on: Option<bool>) -> Result<bool, String> {
 /// (CSS animations, canvas) and WebView2 is asked to keep its memory low; the
 /// audio keeps playing.
 fn park(w: &WebviewWindow, hidden: bool) {
+    park_with(w, hidden, true);
+}
+
+/// `activate: false` is for the overlay: Tauri's show() takes the keyboard
+/// away from whatever is in front, which in a game means losing control.
+fn park_with(w: &WebviewWindow, hidden: bool, activate: bool) {
+    #[cfg(windows)]
+    let quiet = |shown: bool| {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+        if let Ok(h) = w.hwnd() {
+            unsafe { ShowWindow(h.0 as _, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        }
+    };
+    #[cfg(not(windows))]
+    let quiet = |shown: bool| {
+        let _ = if shown { w.show() } else { w.hide() };
+    };
     if hidden {
-        let _ = w.hide();
+        if activate {
+            let _ = w.hide();
+        } else {
+            quiet(false);
+        }
     }
     #[cfg(windows)]
     let _ = w.with_webview(move |pv| unsafe {
@@ -191,7 +212,11 @@ fn park(w: &WebviewWindow, hidden: bool) {
         }
     });
     if !hidden {
-        let _ = w.show();
+        if activate {
+            let _ = w.show();
+        } else {
+            quiet(true);
+        }
     }
 }
 
