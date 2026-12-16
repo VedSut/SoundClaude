@@ -19,7 +19,7 @@ if ($args[0] -in @("build", "dev", "open")) {
     $manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
     [xml]$xml = Get-Content $manifest -Raw
     $ns = "http://schemas.android.com/apk/res/android"
-    foreach ($permission in "FOREGROUND_SERVICE","FOREGROUND_SERVICE_MEDIA_PLAYBACK") {
+    foreach ($permission in "FOREGROUND_SERVICE","FOREGROUND_SERVICE_MEDIA_PLAYBACK","WAKE_LOCK","POST_NOTIFICATIONS") {
         $name = "android.permission.$permission"
         if (!$xml.SelectSingleNode("/manifest/uses-permission[@*='$name']")) {
             $entry = $xml.CreateElement("uses-permission")
@@ -27,6 +27,7 @@ if ($args[0] -in @("build", "dev", "open")) {
             $null = $xml.DocumentElement.PrependChild($entry)
         }
     }
+    $null = $xml.manifest.application.SetAttribute("allowBackup",$ns,"false")
     if (!$xml.SelectSingleNode("/manifest/application/service[@*='.PlaybackService']")) {
         $service = $xml.CreateElement("service")
         $null = $service.SetAttribute("name",$ns,".PlaybackService")

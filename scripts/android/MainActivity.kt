@@ -4,12 +4,15 @@ import android.app.Dialog
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -19,17 +22,40 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
     private var site: Dialog? = null
     private var backgroundReader: Dialog? = null
+    private var player: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val w = player
+                if (w == null) {
+                    moveTaskToBack(true)
+                    return
+                }
+                w.evaluateJavascript("Boolean(window.__scBack && window.__scBack())") { handled ->
+                    if (handled != "true") moveTaskToBack(true)
+                }
+            }
+        })
     }
 
-    private var player: WebView? = null
+    private fun keepPlaybackAlive() {
+        if (PlaybackService.active != null) {
+            player?.onResume()
+            player?.resumeTimers()
+        }
+    }
 
     override fun onPause() {
         super.onPause()
-        if (PlaybackService.active != null) player?.onResume()
+        keepPlaybackAlive()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        keepPlaybackAlive()
     }
 
     override fun onDestroy() {
@@ -43,9 +69,14 @@ class MainActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        webView.settings.mediaPlaybackRequiresUserGesture = false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         player = webView
-        WebViewCompat.addWebMessageListener(webView, "NowPlaying", setOf("http://tauri.localhost", "https://tauri.localhost")) { _, msg, _, main, reply ->
+        WebViewCompat.addWebMessageListener(
+            webView,
+            "NowPlaying",
+            setOf("http://tauri.localhost", "https://tauri.localhost")
+        ) { _, msg, _, main, reply ->
             if (main) {
                 val data = runCatching { JSONObject(msg.data ?: "") }.getOrNull()
                 if (data != null) {
@@ -54,17 +85,31 @@ class MainActivity : TauriActivity() {
                     if (!data.has("title")) service?.stopSelf()
                     else if (service != null) service.update(data)
                     else if (data.optBoolean("playing")) {
-                        val intent = android.content.Intent(this, PlaybackService::class.java).putExtra("data", data.toString())
+                        val intent = android.content.Intent(this, PlaybackService::class.java)
+                            .putExtra("data", data.toString())
                         runCatching { androidx.core.content.ContextCompat.startForegroundService(this, intent) }
                     }
                 }
             }
         }
         WebViewCompat.addWebMessageListener(
-            webView, "AccountBrowser", setOf("http://tauri.localhost", "https://tauri.localhost")
+            webView,
+            "AccountBrowser",
+            setOf("http://tauri.localhost", "https://tauri.localhost")
         ) { _, message, _, mainFrame, reply ->
-            if (mainFrame && site == null) {
-                val request = message.data.orEmpty()
+            if (!mainFrame) return@addWebMessageListener
+            val request = message.data.orEmpty()
+            if (request == "logout") {
+                backgroundReader?.dismiss()
+                site?.dismiss()
+                CookieManager.getInstance().apply {
+                    removeAllCookies(null)
+                    flush()
+                }
+                WebStorage.getInstance().deleteAllData()
+                return@addWebMessageListener
+            }
+            if (site == null) {
                 val automatic = request == "refresh"
                 if (!automatic) backgroundReader?.dismiss()
                 if (automatic && (backgroundReader != null || !hasWindowFocus())) return@addWebMessageListener
@@ -84,8 +129,10 @@ class MainActivity : TauriActivity() {
         if (automatic) {
             backgroundReader = dialog
             val window = dialog.window!!
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            )
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window.attributes = window.attributes.apply { alpha = 0f; windowAnimations = 0 }
         } else site = dialog
@@ -110,6 +157,7 @@ class MainActivity : TauriActivity() {
         root.addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
         val hint = TextView(this).apply {
             setPadding(30, 16, 30, 16)
+            setTextColor(Color.LTGRAY)
             text = "После входа откройте Library. Загрузятся доступные лайки и плейлисты."
         }
         val sync = path == "you/library"
@@ -142,9 +190,10 @@ class MainActivity : TauriActivity() {
                 if (!request.isForMainFrame) return false
                 val host = uri.host ?: return true
                 if (host == "soundcloud.com" || host.endsWith(".soundcloud.com")) return false
-                hint.text = "Внешний вход недоступен. Используйте электронную почту на сайте SoundCloud."
+                hint.text = "Вход через Google во встроенном окне блокируется самим Google. Закройте окно и выберите «Войти по коду сессии»."
                 return true
             }
+
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                 label.text = Uri.parse(url).host
             }
@@ -157,96 +206,184 @@ class MainActivity : TauriActivity() {
             browser.destroy()
         }
         dialog.show()
-        if (automatic) browser.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 30000)
+        if (automatic) browser.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 60000)
         browser.loadUrl("https://m.soundcloud.com/$path")
-        if (sync) LibraryReader(browser, dialog, hint, library) { result ->
+        if (sync) LibraryReader(browser, dialog, hint, library, automatic) { result ->
             onLibrary(JSONObject(result).put("automatic", automatic).toString())
         }.start()
     }
 }
 
-// Read only rendered library links. The sign-in page has no JS bridge and is
-// never queried. The local player resolves public web links independently.
+// Read only rendered library links, scrolling through lazy-loaded lists.
+// The sign-in page has no JS bridge and is never queried.
 private class LibraryReader(
     val web: WebView,
     val dialog: Dialog,
     val hint: TextView,
     val button: Button,
+    val automatic: Boolean,
     val deliver: (String) -> Unit
 ) {
     private var expected = "/you/library"
     private val result = JSONObject()
+    private val collected = LinkedHashSet<String>()
     private var ticks = 0
+    private var stagnant = 0
+    private var emptyChecks = 0
+    private var lastMaxScroll = -1
 
     fun start() {
         button.setOnClickListener {
-            expected = "/you/library"
-            ticks = 0
+            resetPage("/you/library")
             web.loadUrl("https://m.soundcloud.com/you/library")
         }
         schedule()
     }
 
+    private fun resetPage(path: String) {
+        expected = path
+        collected.clear()
+        ticks = 0
+        stagnant = 0
+        emptyChecks = 0
+        lastMaxScroll = -1
+    }
+
     private fun schedule() {
-        web.postDelayed({ if (dialog.isShowing) checkPage() }, 500)
+        web.postDelayed({ if (dialog.isShowing) checkPage() }, 450)
     }
 
     private fun advance(path: String, text: String) {
-        expected = path
-        ticks = 0
+        resetPage(path)
         hint.text = text
         web.loadUrl("https://m.soundcloud.com$path")
         schedule()
     }
 
+    private fun finishList(key: String, nextPath: String?, nextHint: String?) {
+        val arr = JSONArray()
+        for (p in collected) arr.put(p)
+        result.put(key, arr)
+        if (nextPath != null && nextHint != null) {
+            advance(nextPath, nextHint)
+        } else {
+            dialog.dismiss()
+            deliver(result.toString())
+        }
+    }
+
     private fun checkPage() {
         val uri = Uri.parse(web.url.orEmpty())
         if (uri.scheme != "https" || uri.host != "m.soundcloud.com" || uri.path != expected) {
-            if (++ticks == 24) hint.text = "Войдите на сайте, затем нажмите «Открыть Library»."
+            if (++ticks == 24) {
+                if (automatic) { dialog.dismiss(); return }
+                hint.text = "Войдите на сайте, затем нажмите «Открыть Library»."
+            }
             schedule()
             return
         }
         val page = expected
         val js = """
             (() => {
-              if(location.origin !== 'https://m.soundcloud.com' || location.pathname !== '$page') return null;
+              if (location.origin !== 'https://m.soundcloud.com' || location.pathname !== '$page') return null;
+              if (document.readyState !== 'complete') return null;
               const visible = el => el && el.getClientRects().length > 0;
-              if(location.pathname === '/you/library') {
+              if (location.pathname === '/you/library') {
                 const avatar = document.querySelector('a[href="/settings"] img');
-                if(!visible(avatar) || !visible(document.querySelector('a[href="/you/likes"]'))) return null;
+                if (!visible(avatar) || !visible(document.querySelector('a[href="/you/likes"]'))) return null;
                 const photo = new URL(avatar.currentSrc || avatar.src || '/', location.origin);
-                return {name:avatar.alt.slice(0,100) || 'SoundCloud',
-                        avatar:photo.protocol === 'https:' && photo.hostname.endsWith('.sndcdn.com')
-                            ? photo.origin + photo.pathname : ''};
+                return {
+                  name: avatar.alt.slice(0, 100) || 'SoundCloud',
+                  avatar: photo.protocol === 'https:' && photo.hostname.endsWith('.sndcdn.com')
+                    ? photo.origin + photo.pathname : ''
+                };
               }
-              if(!visible(document.querySelector('a[href="/you/library"]'))) return null;
-              const paths = [...document.links].filter(a => visible(a) && a.origin === location.origin
-                && a.className.includes('CellLink')).map(a => a.pathname);
-              if(!paths.length && !document.querySelector('[class*="Empty"]')) return null;
-              return {paths: [...new Set(paths)].slice(0,200)};
+              if (!visible(document.querySelector('a[href="/you/library"]'))) return null;
+              const re = location.pathname === '/you/sets'
+                ? /^\/[\w-]+\/sets\/[\w-]+$/
+                : /^\/(?!you\/|settings\/|discover\/|search\/|stream\/|pages\/)[\w-]+\/[\w-]+$/;
+              const paths = [...document.links]
+                .filter(a => a.origin === location.origin && a.className.includes('CellLink') && re.test(a.pathname))
+                .map(a => a.pathname);
+              const busy = Boolean(document.querySelector('[aria-busy="true"], [role="progressbar"], [class*="Spinner"], [class*="Loading"], [class*="Skeleton"]'));
+              const emptyEl = [...document.querySelectorAll('[class*="EmptyState"], [class*="emptyState"], main [class*="Empty"]')].find(visible);
+              const root = document.scrollingElement || document.documentElement;
+              const maxScroll = Math.max(0, root.scrollHeight - window.innerHeight);
+              const atBottom = window.scrollY + window.innerHeight >= root.scrollHeight - 48;
+              if (paths.length > 0) {
+                window.scrollBy(0, Math.max(window.innerHeight * 1.5, 850));
+              }
+              return { paths, busy, empty: Boolean(emptyEl) && !busy, maxScroll, atBottom };
             })()
         """.trimIndent()
         web.evaluateJavascript(js) { value ->
             if (!dialog.isShowing) return@evaluateJavascript
             val data = runCatching { JSONObject(value) }.getOrNull()
             if (page != expected || data == null) {
-                if (++ticks == 24) hint.text = "Список не загрузился. Повторите через «Открыть Library»."
+                if (++ticks == 28) {
+                    if (automatic) { dialog.dismiss(); return@evaluateJavascript }
+                    hint.text = "Список не загрузился. Повторите через «Открыть Library»."
+                }
                 schedule()
-            } else when (page) {
-                "/you/library" -> {
-                    result.put("name", data.optString("name"))
-                    result.put("avatar", data.optString("avatar"))
-                    advance("/you/likes", "Загружаем лайки…")
+                return@evaluateJavascript
+            }
+            if (page == "/you/library") {
+                result.put("name", data.optString("name"))
+                result.put("avatar", data.optString("avatar"))
+                advance("/you/likes", "Загружаем лайки…")
+                return@evaluateJavascript
+            }
+
+            val isLikes = page == "/you/likes"
+            val limit = if (isLikes) 500 else 200
+            val key = if (isLikes) "likes" else "playlists"
+            val nextPath = if (isLikes) "/you/sets" else null
+            val nextHint = if (isLikes) "Загружаем плейлисты…" else null
+            val labelPrefix = if (isLikes) "Загружаем лайки" else "Загружаем плейлисты"
+
+            val found = data.optJSONArray("paths") ?: JSONArray()
+            val before = collected.size
+            for (i in 0 until found.length()) {
+                if (collected.size >= limit) break
+                val p = found.optString(i)
+                if (p.isNotEmpty()) collected.add(p)
+            }
+
+            if (collected.isNotEmpty()) {
+                emptyChecks = 0
+                if (!automatic) hint.text = "$labelPrefix… (${collected.size})"
+                if (collected.size >= limit) {
+                    finishList(key, nextPath, nextHint)
+                    return@evaluateJavascript
                 }
-                "/you/likes" -> {
-                    result.put("likes", data.optJSONArray("paths") ?: JSONArray())
-                    advance("/you/sets", "Загружаем плейлисты…")
+                val maxScroll = data.optInt("maxScroll", 0)
+                val busy = data.optBoolean("busy", false)
+                val atBottom = data.optBoolean("atBottom", true)
+                if (collected.size > before || maxScroll > lastMaxScroll) {
+                    stagnant = 0
+                    lastMaxScroll = maxScroll
+                } else {
+                    stagnant++
                 }
-                "/you/sets" -> {
-                    result.put("playlists", data.optJSONArray("paths") ?: JSONArray())
-                    dialog.dismiss()
-                    deliver(result.toString())
+                if ((atBottom && !busy && stagnant >= 3) || stagnant >= 7) {
+                    finishList(key, nextPath, nextHint)
+                } else {
+                    schedule()
                 }
+            } else {
+                if (data.optBoolean("empty", false)) {
+                    if (++emptyChecks >= 3) {
+                        finishList(key, nextPath, nextHint)
+                        return@evaluateJavascript
+                    }
+                } else {
+                    emptyChecks = 0
+                }
+                if (++ticks == 28) {
+                    if (automatic) { dialog.dismiss(); return@evaluateJavascript }
+                    hint.text = "Список не загрузился. Повторите через «Открыть Library»."
+                }
+                schedule()
             }
         }
     }

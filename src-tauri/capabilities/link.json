@@ -2,6 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "link",
   "description": "The card for a copied link: reads what to show and reports which button was pressed",
+  "platforms": ["windows"],
   "windows": [
     "link"
   ],

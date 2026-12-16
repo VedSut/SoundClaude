@@ -211,11 +211,20 @@ addEventListener("hashchange", () => { if (state.me) navigate(); });
 function setActive(name) {
   let active = null;
   $$(".side a[data-route]").forEach((a) => { const on = a.dataset.route === name; a.classList.toggle("active", on); if (on) active = a; });
+  $(".side-more")?.classList.toggle("active", ["dig", "stats", "settings"].includes(name));
   const ind = $(".side-indicator");
-  if (android && active) active.scrollIntoView({ block:"nearest", inline:"nearest" });
   if (active) { ind.style.opacity = 1; ind.style.transform = `translateY(${active.offsetTop}px)`; }
   else ind.style.opacity = 0;
 }
+
+$(".side-more")?.addEventListener("click", (e) => {
+  const cur = parseRoute().name;
+  openMenu([
+    { label: "Раскопки", checked: cur === "dig", run: () => { location.hash = "#/dig"; } },
+    { label: "Статистика", checked: cur === "stats", run: () => { location.hash = "#/stats"; } },
+    { label: "Настройки", sep: true, checked: cur === "settings", run: () => { location.hash = "#/settings"; } },
+  ], e.currentTarget, "Разделы");
+});
 
 /** A headline whose letters rise into place, the same move as the intro word. */
 function title(text, tag = "h1", cls = "page-title") {
@@ -597,6 +606,10 @@ async function renderLikesTab(tab, token) {
   if (tab === "gone") {
     view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs(tab)}<div id="tab-body"></div>`;
     folders.ready.then(() => { if (token === routeToken) $(".like-tabs").outerHTML = folders.tabs(tab); });
+    if (state.me.publicOnly) {
+      $("#tab-body").innerHTML = emptyState("Нужен полный вход", "Поиск пропавших лайков работает при входе по коду сессии.");
+      return;
+    }
     rescue.render($("#tab-body"), state.me.id, (list) => trackRows(list, registerList(list)), () => token === routeToken);
     return;
   }
@@ -944,6 +957,9 @@ view.addEventListener("click", (e) => {
 });
 
 let searchTimer;
+searchInput.addEventListener("focus", () => {
+  if (android && state.me && parseRoute().name !== "search") location.hash = searchHash(searchInput.value.trim());
+});
 searchInput.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
@@ -1280,7 +1296,7 @@ function setLiked(t, on) {
   if (on) state.liked.add(id); else { state.liked.delete(id); rescue.forget(id); }
   saveLiked();
   $$(`.track[data-id="${CSS.escape(id)}"] .t-like`).forEach((b) => b.setAttribute("aria-pressed", on));
-  if (player.current && tid(player.current) === id) { $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); }
+  if (player.current && tid(player.current) === id) { $$(".dock .like-btn, #stage .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); }
 }
 
 // ---------------------------------------------------------------- player surfaces
@@ -1437,7 +1453,7 @@ player.addEventListener("track", async (e) => {
   $(".rail-art").src = art(t); swapAnim($(".rail-art"));
   motion.letters($(".rail-title"), t.title); $(".rail-artist").textContent = artist;
   const liked = isLiked(t);
-  $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", liked));
+  $$(".dock .like-btn, #stage .like-btn").forEach((b) => b.setAttribute("aria-pressed", liked));
   $(".stage-art").src = art(t);
   motion.letters($(".stage-title"), t.title, 22);
   $(".stage-artist").textContent = artist;
@@ -1547,7 +1563,7 @@ taste.watch(player);
 player.dj = new Dj(player);
 together.init(player, toast, () => state.me);
 rescue.init(toast);
-const lookForLost = () => { if (state.me && navigator.onLine) rescue.scan(state.me.id).catch(() => {}); };
+const lookForLost = () => { if (state.me && !state.me.publicOnly && navigator.onLine) rescue.scan(state.me.id).catch(() => {}); };
 window.__TAURI__?.event.listen("releases-tick", lookForLost);
 stats.watch(player);
 
@@ -1596,10 +1612,11 @@ function syncSleep() {
   const on = !!sleep.until || player.stopAfter;
   const left = Math.max(1, Math.ceil((sleep.until - Date.now()) / 60e3));
   const text = !on ? "Таймер сна" : player.stopAfter ? "Таймер сна: до конца трека" : `Таймер сна: осталось ${left} мин`;
-  const b = $(".sleep-btn");
-  if (b.title === text) return;
-  b.title = text; b.setAttribute("aria-label", text); b.setAttribute("aria-pressed", on);
-  $(".sleep-left").textContent = sleep.until ? left : "";
+  for (const b of $$(".sleep-btn")) {
+    if (b.title !== text) { b.title = text; b.setAttribute("aria-label", text); }
+    b.setAttribute("aria-pressed", on);
+  }
+  for (const l of $$(".sleep-left")) l.textContent = sleep.until ? left : "";
 }
 function sleepMenu(btn) {
   openMenu([
@@ -1708,8 +1725,46 @@ function stageExtra(which) {
 $("#viz-btn").addEventListener("click", () => stageExtra("viz"));
 $("#lyrics-btn").addEventListener("click", () => stageExtra("lyrics"));
 $(".dock-art").addEventListener("click", () => setStage(true));
+$(".dock-meta").addEventListener("click", (e) => { if (android && !e.target.closest("button, a")) setStage(true); });
 $(".stage-close").addEventListener("click", () => setStage(false));
 $(".stage-artist").addEventListener("click", (e) => { const u = e.currentTarget.dataset.user; if (u) { setStage(false); location.hash = `#/user/${u}`; } });
+
+if (android) {
+  let sx = 0, sy = 0;
+  $(".dock-row").addEventListener("touchstart", (e) => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+  }, { passive: true });
+  $(".dock-row").addEventListener("touchend", (e) => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+      if (dx < 0) player.next(); else player.prev();
+    } else if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.6) {
+      setStage(true);
+    }
+  }, { passive: true });
+
+  const routeStack = [];
+  addEventListener("hashchange", () => {
+    const h = location.hash || "#";
+    if (routeStack[routeStack.length - 1] !== h) routeStack.push(h);
+    if (routeStack.length > 40) routeStack.shift();
+  });
+  window.__scBack = () => {
+    const openDlg = document.querySelector("dialog[open]");
+    if (openDlg) { openDlg.close(); return true; }
+    if (document.querySelector(".menu")) { closeMenu(); return true; }
+    if (!$("#login").hidden && !tokenForm.hidden) { showTokenForm(false); return true; }
+    if (stageOpen) { setStage(false); return true; }
+    if (pref.rail) { pref.set("rail", false); syncRail(); return true; }
+    if (state.me && routeStack.length > 1) {
+      routeStack.pop();
+      const prev = routeStack.pop();
+      if (prev && prev !== "#") { location.hash = prev; return true; }
+    }
+    return false;
+  };
+}
 
 // ---------------------------------------------------------------- mini player
 // A separate small window (mini.html). This window keeps the audio, hides
@@ -1813,7 +1868,7 @@ async function openLink(url) {
   } catch (e) { toast(e === "http_404" ? "По этой ссылке ничего нет." : explain(e)); }
 }
 // A link copied in another program: a small window offers what to do with it.
-function syncClip() { invoke("link_watch", { on: pref.clip && !!state.me }).catch(() => {}); }
+function syncClip() { if (!android) invoke("link_watch", { on: pref.clip && !!state.me }).catch(() => {}); }
 let linkTrack = null, linkSeq = 0;
 window.__TAURI__?.event.listen("clip-link", async ({ payload }) => {
   if (!state.me || !pref.clip) return;
@@ -1835,6 +1890,7 @@ window.__TAURI__?.event.listen("link-act", ({ payload }) => {
 // Music steps back while someone talks (duck.rs listens only while this is on and music plays).
 let duckOn = false;
 function syncDuck() {
+  if (android) return;
   const want = pref.duck && player.playing;
   if (!want) player.setDuck(false);
   if (want === duckOn) return;
@@ -1920,6 +1976,7 @@ tokenForm.addEventListener("submit", async (ev) => {
   btn.disabled = true;
   try {
     const me = await invoke("login_token", { token: input.value });
+    if (android) forgetProfile();
     input.value = "";
     showTokenForm(false);
     if (!calm()) await sweep(loginWave, 650);
@@ -1965,8 +2022,9 @@ function showSignedInChrome(on) {
   $("#login").hidden = on;
   if (android) {
     const account = $(".mobile-account");
-    account.hidden = !on;
-    account.textContent = onDevice() ? "Войти" : "Профиль";
+    const guest = on && onDevice();
+    account.hidden = !guest;
+    account.textContent = "Войти";
   }
   $(".side").hidden = !on;
   view.hidden = !on;
@@ -2058,10 +2116,10 @@ async function boot() {
   let st = { logged_in: false };
   try { st = await invoke("status"); } catch {}
 
-  await Promise.all([resume.init(), blocked.init, watchZoom()]);   // before the intro measures the window
+  await Promise.all([resume.init(), blocked.init, android ? Promise.resolve() : watchZoom()]);   // before the intro measures the window
   let me = null;
   if (android) {
-    me = setupAndroid({enter:signedIn, leave:signedOut, error:showLoginError, guestMode:onDevice, notify:toast});
+    me = setupAndroid({ enter: signedIn, leave: signedOut, error: showLoginError, guestMode: onDevice, notify: toast, loggedIn: st.logged_in });
   }
   if (!me && st.logged_in) {
     try { me = await get("/me"); } catch (e) {
@@ -2075,7 +2133,7 @@ async function boot() {
   if (me) signedIn(me);
   syncModes();
   const startMini = !!me && pref.startMini && localStorage.getItem("sc.introSeen");
-  if (startMini) setMini(true); else invoke("show_main").catch(() => {});
+  if (startMini) setMini(true); else if (!android) invoke("show_main").catch(() => {});
 
   if (!android) invoke("browsers").then(renderBrowsers).catch(() => {});
   // also on the sign-in screen: an update may be exactly what fixes signing in

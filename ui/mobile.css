@@ -6,8 +6,15 @@
 .android .search {min-width:0; flex:1; width:auto}
 .android .search input {min-width:0;width:100%;font-size:15px}
 .android .mobile-account {color:var(--signal);font-weight:600}
-.android .side {flex-direction:row;align-items:center;overflow-x:auto;padding:0 8px;scrollbar-width:none}
-.android .side a[data-route]{height:54px;gap:5px;flex-direction:column;justify-content:center;flex:1 0 auto;padding:0 9px;margin:0;font-size:12px}
+.android :focus-visible { outline:none }
+.android input:focus-visible { outline:2px solid var(--signal); outline-offset:-2px }
+.android .side {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;overflow:hidden;padding:4px 6px;gap:2px;border-top:1px solid var(--line)}
+.android .side a[data-route]:is([data-route="search"],[data-route="dig"],[data-route="stats"],[data-route="settings"]) {display:none!important}
+.android .side :is(a[data-route],.side-more){height:52px;gap:4px;display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:0;padding:0 2px;margin:0;border-radius:12px;font-size:11px;font-weight:500;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+.android .side :is(a[data-route],.side-more) svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.android .side :is(a[data-route],.side-more) svg .fill{fill:currentColor;stroke:none}
+.android .side :is(a[data-route].active,.side-more.active,.side-more[aria-expanded="true"]){color:var(--ink);font-weight:600;background:var(--raised)}
+.android .side :is(a[data-route].active,.side-more.active,.side-more[aria-expanded="true"]) svg{color:var(--signal)}
 .android #view {padding:8px 16px 30px;margin:0;min-width:0}
 .android .page-head {flex-wrap:wrap;gap:12px;margin:8px 0 20px}
 .android .page-title {font-size:clamp(23px,6.6vw,32px);overflow-wrap:anywhere}
@@ -22,12 +29,12 @@
 .android .dock-row {grid-template-columns:minmax(0,1fr) auto auto;gap:2px;height:60px;padding:0 6px 0 10px}
 .android .dock-left {gap:8px}
 .android .dock-art {width:40px;height:40px;border-radius:9px}
-.android .dock-left .icon-btn,.android .dock-end > :not(.rail-btn),.android .dock-controls .mode-btn {display:none}
+.android .dock-left .icon-btn,.android .dock-end > :not(.rail-btn),.android .dock-controls .mode-btn:not(.repeat-btn) {display:none}
 .android .dock-controls {gap:0}
 .android .dock-controls .icon-btn,.android .dock-end .rail-btn {width:32px}
 .android .dock-controls .play-btn {width:40px;height:40px;margin:0}
 .android .dock-title {font-size:14px}
-.android .rail:not([hidden]) {display:flex!important;grid-area:main;width:auto;margin:0 10px;z-index:4;background:var(--canvas);overflow:auto}
+.android .rail:not([hidden]) {display:flex!important;grid-area:main;width:auto;margin:0 10px;z-index:6;background:var(--canvas);overflow:auto}
 .android .stage {inset:0;padding:16px;overflow:auto}
 .android .stage-top {flex-direction:column;gap:16px;text-align:center;padding:32px 0 0}
 
@@ -64,10 +71,9 @@
 .android .token-row input {min-width:0}
 .android .login-side:has(#token-form:not([hidden])) .login-actions {display:none}
 .android .login-side:has(#token-form:not([hidden])) .token-form {margin-top:0}
-.android .set-row:has(:is(#s-auto,#s-tray,#s-startmini,#s-overlay,#s-pin,#s-releases)),.android .set-group:has(#s-discord) {display:none}
+.android .set-row:has(:is(#s-auto,#s-tray,#s-startmini,#s-overlay,#s-pin,#s-releases,#s-duck,#s-clip,[data-zoom])),.android .set-group:has(:is(#s-discord,#s-clip)) {display:none}
 
 .android .dock-art img:not([src]) {visibility:hidden}
-.android .side a[data-route]{padding:0 5px;font-size:11px}
 .android .profile-link { display:flex;gap:8px;align-items:center;margin-top:8px }
 .android .profile-link input { flex:1;min-width:0;background:var(--raised);border-radius:14px;padding:12px;color:var(--ink);font:inherit }
 .android .profile-link .btn {padding:0 12px}
@@ -76,7 +82,10 @@
 .android .big-head > div {max-width:100%}
 .android .tools .search {width:100%}
 .android .set-group:has(#s-auto) { display:none }
-.android #token-form,.android #token-toggle {display:none!important}
+.android .token-toggle { margin-top:10px; display:inline-block }
+.android .dock-meta { cursor:pointer }
+.android .stage-volume { display:none!important }
+.android #stage .stage-controls .time, .android #stage .stage-controls .time-sep { display:none }
 .android .account img[src=""] { display:none }
 .android #view .account .btn {padding:0 12px}
 .android .account .set-text {overflow-wrap:anywhere}
@@ -91,10 +100,10 @@
 .android #stage .stage-stats {font-size:12px;gap:12px;justify-content:center;flex-wrap:wrap}
 .android #stage .stage-lyrics {position:relative;grid-area:1/1;inset:auto;min-height:0;padding:16px;font-size:19px;overflow-wrap:anywhere;width:100%;height:100%}
 .android #stage.has-lyrics .stage-top {visibility:hidden}
-.android #stage .stage-bottom {grid-area:2/1;z-index:4;opacity:1;pointer-events:auto;transform:none;min-width:0}
-.android #stage .stage-wave-box {padding-bottom:10px}
-.android #stage-wave {height:clamp(48px,9vh,86px)}
-.android #stage .stage-controls {row-gap:12px}
+.android #stage .stage-bottom {grid-area:2/1;z-index:4;opacity:1;pointer-events:auto;transform:none;min-width:0;gap:12px}
+.android #stage .stage-wave-box {order:-1;padding-bottom:2px}
+.android #stage #stage-wave {height:clamp(48px,8.5vh,76px)}
+.android #stage .stage-controls {row-gap:12px;column-gap:10px}
 .android #stage .stage-tools {justify-content:safe center;gap:6px}
 .android #stage .stage-tools .chip {flex:none;font-size:13px;padding:0 8px}
 
@@ -104,3 +113,8 @@
 .android #stage .stage-stats {display:none}
 .android #stage .stage-bottom {grid-area:1/2;justify-content:center}
 }
+
+.android .themes { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.android .tg-react { right: 12px; bottom: 184px; padding: 3px; }
+.android .tg-react button { width: 30px; height: 30px; }
+.android #app:has(#stage:not([hidden])) .tg-react { top: 54px; right: 12px; }

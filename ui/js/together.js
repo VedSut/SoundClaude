@@ -11,8 +11,8 @@ const CONFIG = "https://raw.githubusercontent.com/VedSut/SoundClaude/main/togeth
 const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 let player, say, dialog = null;
-let ws = null, code = "", peers = 0, host = false, offset = 0, pingTimer = 0;
-let applying = false, incoming = null, sendTimer = 0;
+let ws = null, code = "", peers = 0, host = false, offset = 0, syncedClock = false, clockWaiters = [], pingTimer = 0;
+let applying = false, incoming = null, sendTimer = 0, knownPlaying = false;
 
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 // while the room has a queue, the server says what comes next, for the host too
@@ -62,13 +62,21 @@ function share() {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const where = (m) => m.pos + (m.playing ? Math.max(0, (Date.now() + offset - m.at) / 1000) : 0);
+const waitForClock = () => syncedClock ? Promise.resolve() : new Promise((res) => {
+  clockWaiters.push(res);
+  setTimeout(res, 1500);
+});
+const where = (m) => {
+  if (!m.playing || !syncedClock) return Math.max(0, m.pos || 0);
+  return Math.max(0, (m.pos || 0) + Math.max(0, (Date.now() + offset - m.at) / 1000));
+};
 
 async function apply() {
   if (applying) return;
   applying = true;
   clearTimeout(sendTimer);
   try {
+    await waitForClock();
     while (incoming && ws) {
       const m = incoming;
       incoming = null;
@@ -76,21 +84,38 @@ async function apply() {
       const track = await fetchTrack(m.track);
       if (incoming || !ws) continue;
       if (!track) { say("Этот трек у вас не включается"); continue; }
-      if (!player.current || tid(player.current) !== tid(track)) {
-        player.playList([track], 0);
-        for (let i = 0; i < 60 && ws && !incoming && (player.loading || !player.attached); i++) await wait(250);
-        if (incoming) continue;
+      const dur = (track.duration || 0) / 1000;
+      let at = where(m);
+      // Stale room state past the track's end must not seek to duration - 0.25s and die at once.
+      const staleEnded = dur > 0 && at >= dur - 0.5;
+      if (staleEnded) at = 0;
+      const shouldPlay = !!m.playing && !staleEnded;
+
+      const sameTrack = player.current && tid(player.current) === tid(track);
+      if (!sameTrack) {
+        player.source = [track];
+        player.queue = [track];
+        player.original = null;
+        if (!shouldPlay) {
+          player.park(0, at);
+          continue;
+        }
+        await player.playIndex(0, { at });
+        if (incoming || !ws) continue;
         if (!player.attached) { say("Этот трек у вас не включается"); continue; }
+      } else {
+        if (Math.abs(player.time - at) > 0.8) player.setTime(at);
+        if (shouldPlay && !player.playing) {
+          if (player.attached) await player.play().catch(() => {}); else player.toggle();
+        } else if (!shouldPlay && player.playing) {
+          player.pause();
+        }
       }
-      const at = where(m);
-      if (Math.abs(player.time - at) > 0.8) player.setTime(at);
-      if (m.playing && !player.playing) {
-        if (player.attached) player.play().catch(() => {}); else player.toggle();
-      } else if (!m.playing && player.playing) player.pause();
     }
     // our own player events from all this must not go back out as news
     await wait(700);
   } finally {
+    knownPlaying = player.playing;
     applying = false;
     if (incoming && ws) apply();
   }
@@ -98,7 +123,8 @@ async function apply() {
 
 function leave(message) {
   const was = ws;
-  ws = null; code = ""; peers = 0; incoming = null;
+  ws = null; code = ""; peers = 0; incoming = null; syncedClock = false;
+  while (clockWaiters.length) clockWaiters.pop()();
   clearInterval(pingTimer);
   plus.reset();
   player.follow = false;
@@ -126,7 +152,11 @@ async function connect(room, asHost) {
     if (ws !== sock) return;
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    if (m.t === "pong") offset = m.now - (m.c + Date.now()) / 2;
+    if (m.t === "pong") {
+      offset = m.now - (m.c + Date.now()) / 2;
+      syncedClock = true;
+      while (clockWaiters.length) clockWaiters.pop()();
+    }
     else if (m.t === "peers") {
       if (peers && m.n > peers) say("К вам присоединились");
       peers = m.n;
@@ -181,9 +211,11 @@ export function open() {
   d.addEventListener("close", () => { d.remove(); dialog = null; });
   d.addEventListener("click", (e) => {
     if (e.target.closest("[data-create]")) {
+      player.engine.wake();
       const r = crypto.getRandomValues(new Uint8Array(8));
       connect([...r].map((v) => ABC[v % ABC.length]).join(""), true);
     } else if (e.target.closest("[data-join]")) {
+      player.engine.wake();
       const v = d.querySelector(".tg-join input").value.trim().toUpperCase();
       if (/^[A-Z2-9]{8}$/.test(v)) connect(v, false); else show("В коде восемь букв и цифр.");
     } else if (plus.click(e)) e.preventDefault();
@@ -201,7 +233,7 @@ export function init(p, toast, user) {
   player.addEventListener("finished", () => {
     if (ws && plus.queued() && player.current) send({ t: "ended", id: tid(player.current) });
   });
-  let playing = false;
+  knownPlaying = player.playing;
   player.addEventListener("track", (e) => {
     if (!e.detail) { if (ws) leave(); return; }
     if (ws && !applying) share();
@@ -209,8 +241,8 @@ export function init(p, toast, user) {
   player.addEventListener("seek", () => { if (ws && !applying) share(); });
   player.addEventListener("state", () => {
     if (player.loading || player.startAt != null) return;
-    if (player.playing === playing) return;
-    playing = player.playing;
+    if (player.playing === knownPlaying) return;
+    knownPlaying = player.playing;
     if (ws && !applying && !player.audio.ended) share();
   });
 }

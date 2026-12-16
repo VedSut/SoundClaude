@@ -1,10 +1,11 @@
 mod api;
-#[cfg(windows)]
 mod auth;
 #[cfg(windows)]
 mod discord;
+#[cfg(windows)]
 mod duck;
 mod extras;
+#[cfg(windows)]
 mod linkcard;
 mod offline;
 #[cfg(windows)]
@@ -128,7 +129,6 @@ async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Re
 }
 
 /// Signs in with a session code pasted by the user.
-#[cfg(windows)]
 #[tauri::command]
 async fn login_token(sc: State<'_, Sc>, token: String) -> Result<Value, String> {
     auth::login_with_token(&sc, &token).await?;
@@ -680,7 +680,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            status, logout, api_get, api_send, resolve_stream, waveform,
+            status, login_token, logout, api_get, api_send, resolve_stream, waveform,
             open_external, data_load, data_save,
             offline::offline_save, offline::offline_list, offline::offline_read,
             offline::offline_remove, offline::track_audio, extras::resolve_link,

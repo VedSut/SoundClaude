@@ -10,6 +10,37 @@
 //! the value with AES-256-GCM under a DPAPI-protected key in "Local State".
 
 use crate::api::{Sc, Session};
+
+/// Sign-in with a session code the user copied from their browser by hand:
+/// the fallback for browsers whose cookies only they can decrypt (Chrome v20),
+/// and for Android accounts created via Google/Apple OAuth.
+pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
+    let token = clean_token(raw).ok_or("token_bad")?;
+    if !sc.token_works(&token).await? {
+        return Err("token_rejected".into());
+    }
+    sc.set_session(Some(Session { oauth_token: token })).await
+}
+
+/// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
+fn clean_token(raw: &str) -> Option<String> {
+    let mut t = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    for prefix in ["oauth_token=", "OAuth ", "oauth "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            t = rest.trim();
+        }
+    }
+    let t = t.split(';').next()?.trim();
+    let ok = t.len() >= 16
+        // old tokens are 2-123-…, current ones are JWTs of ~900 characters
+        && t.len() <= 4096
+        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    ok.then(|| t.to_string())
+}
+
+#[cfg(windows)]
+mod win {
+use crate::api::{Sc, Session};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -149,32 +180,6 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
     sc.cancel_login.lock().unwrap().take();
     let token = result?;
     sc.set_session(Some(Session { oauth_token: token })).await
-}
-
-/// Sign-in with a session code the user copied from their browser by hand:
-/// the fallback for browsers whose cookies only they can decrypt (Chrome v20).
-pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
-    let token = clean_token(raw).ok_or("token_bad")?;
-    if !sc.token_works(&token).await? {
-        return Err("token_rejected".into());
-    }
-    sc.set_session(Some(Session { oauth_token: token })).await
-}
-
-/// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
-fn clean_token(raw: &str) -> Option<String> {
-    let mut t = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-    for prefix in ["oauth_token=", "OAuth ", "oauth "] {
-        if let Some(rest) = t.strip_prefix(prefix) {
-            t = rest.trim();
-        }
-    }
-    let t = t.split(';').next()?.trim();
-    let ok = t.len() >= 16
-        // old tokens are 2-123-…, current ones are JWTs of ~900 characters
-        && t.len() <= 4096
-        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-    ok.then(|| t.to_string())
 }
 
 /// What a browser profile holds for soundcloud.com.
@@ -483,11 +488,10 @@ fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
     unsafe { LocalFree(output.pbData as _) };
     Some(out)
 }
-
-#[cfg(not(windows))]
-fn dpapi_unprotect(_data: &[u8]) -> Option<Vec<u8>> {
-    None
 }
+
+#[cfg(windows)]
+pub use win::*;
 
 #[cfg(test)]
 mod tests {

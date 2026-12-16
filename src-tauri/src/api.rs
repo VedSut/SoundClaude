@@ -23,6 +23,7 @@ pub struct Session {
 
 /// session.json as it is on disk: the token encrypted for this Windows user.
 /// `oauth_token` is how versions up to 0.8.0 wrote it; read once and re-saved.
+#[cfg(windows)]
 #[derive(Serialize, Deserialize, Default)]
 struct Stored {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -31,11 +32,13 @@ struct Stored {
     oauth_token: String,
 }
 
+#[cfg(windows)]
 fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
     let sealed = crate::auth::seal(&s.oauth_token).ok_or("session_seal")?;
     store::save(path, &Stored { sealed, ..Default::default() })
 }
 
+#[cfg(windows)]
 fn load_session(path: &std::path::Path) -> Option<Session> {
     let stored: Stored = store::load(path)?;
     if !stored.sealed.is_empty() {
@@ -49,6 +52,23 @@ fn load_session(path: &std::path::Path) -> Option<Session> {
     let s = Session { oauth_token: stored.oauth_token };
     let _ = save_session(path, &s);
     Some(s)
+}
+
+/// On Android, app_data_dir lives inside the app's UID-isolated FBE storage.
+#[cfg(not(windows))]
+fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+    store::save(path, s)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn load_session(path: &std::path::Path) -> Option<Session> {
+    store::load(path).filter(|s: &Session| !s.oauth_token.is_empty())
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -148,7 +168,6 @@ impl Sc {
 
     /// Does SoundCloud accept this session? Ok(false) only on a clear 401
     /// with a working client id.
-    #[cfg(windows)]
     pub async fn token_works(&self, token: &str) -> Result<bool, String> {
         let mut cid = self.client_id(None).await?;
         for attempt in 0..2 {
@@ -472,6 +491,7 @@ mod tests {
         assert!(!allowed_action("DELETE", "https://api-v2.soundcloud.com/me/followings/9"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn session_is_sealed_and_old_files_migrate() {
         let path = std::env::temp_dir().join(format!("soundclaude-test-{}.json", std::process::id()));
