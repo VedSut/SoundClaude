@@ -11,7 +11,7 @@ import * as stats from "./stats.js";
 import { Comments } from "./comments.js";
 import * as motion from "./motion.js";
 import { zoomPick, applyZoom, watchZoom } from "./scale.js";
-import { playerBar } from "./playerbar.js";
+import { playerBar, toggleMaximize } from "./playerbar.js";
 import * as blocked from "./blocked.js";
 import * as releases from "./releases.js";
 import * as recap from "./recap.js";
@@ -69,11 +69,11 @@ document.body.classList.toggle("calm", pref.calm);
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-win]"); if (!b) return;
   const w = appWindow(); if (!w) return;
-  ({ min: () => w.minimize(), max: () => w.toggleMaximize(), close: () => w.close() })[b.dataset.win]();
+  ({ min: () => w.minimize(), max: toggleMaximize, close: () => w.close() })[b.dataset.win]();
 });
 $(".titlebar").addEventListener("dblclick", (e) => {
   if (e.target.closest("button, input, label")) return;
-  appWindow()?.toggleMaximize();
+  toggleMaximize();
 });
 
 // ---------------------------------------------------------------- toast

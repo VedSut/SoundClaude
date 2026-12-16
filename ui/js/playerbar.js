@@ -25,6 +25,23 @@ export function playerBar(stage) {
   return { wake() { show(); later(); } };
 }
 
+/** The square button and a double click on the title bar. In full screen they
+    leave it: maximizing on top of full screen leaves a window without borders
+    that cannot be resized. */
+export async function toggleMaximize() {
+  const win = window.__TAURI__?.window?.getCurrentWindow();
+  if (!win) return;
+  if (await win.isFullscreen()) {
+    await win.setFullscreen(false);
+    document.body.classList.remove("fullscreen");
+  } else await win.toggleMaximize();
+}
+
+// Tauri drags (and on a double click maximizes) by itself; not in full screen
+addEventListener("mousedown", (e) => {
+  if (document.body.classList.contains("fullscreen") && e.target.closest?.("[data-tauri-drag-region]")) e.stopImmediatePropagation();
+}, true);
+
 async function toggleFullscreen() {
   const win = window.__TAURI__?.window?.getCurrentWindow();
   if (!win) return;
