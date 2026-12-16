@@ -309,6 +309,8 @@ export class Player extends EventTarget {
   /** Gets the stream of the current track and plays it from `startAt`.
       `flowing`: the previous track is still sounding and hands over. */
   async load(auto = false, flowing = false) {
+    // Resume Web Audio during the tap, before the network round trip.
+    if (!auto) this.engine.wake();
     const t = this.current;
     const token = ++this.token;
     this.attached = false;
@@ -447,7 +449,18 @@ export class Player extends EventTarget {
       this.token++; this.loading = false; this.emit("state");   // changed their mind while it was loading
       return;
     }
-    if (this.audio.paused) this.play().catch(() => {}); else this.pause();
+    if (this.audio.paused) {
+      const token = this.token;
+      this.play().catch(e => {
+        if (token !== this.token || e?.name === "AbortError") return;
+        if (e?.name === "NotAllowedError") this.emit("error", "play_gesture");
+        else {
+          this.startAt = this.time;
+          this.attached = false;
+          this.load();
+        }
+      });
+    } else this.pause();
   }
 
   pause() {

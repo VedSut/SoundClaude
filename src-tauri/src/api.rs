@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::sync::Mutex;
+#[cfg(windows)]
 use tokio::sync::oneshot;
 
 pub const API: &str = "https://api-v2.soundcloud.com";
@@ -62,6 +64,7 @@ pub struct Sc {
     /// Held only while the client id is re-read from soundcloud.com, so other
     /// requests keep using the current id meanwhile.
     cid_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    #[cfg(windows)]
     pub cancel_login: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -86,6 +89,7 @@ impl Sc {
             session: tokio::sync::Mutex::new(session),
             client_id: tokio::sync::Mutex::new(cached.map(|c| c.client_id).filter(|c| !c.is_empty())),
             cid_refresh: tokio::sync::Mutex::new(None),
+            #[cfg(windows)]
             cancel_login: Mutex::new(None),
         }
     }
@@ -132,6 +136,10 @@ impl Sc {
             }
         }
         *last = Some(std::time::Instant::now());
+        #[cfg(target_os = "android")]
+        let id = tokio::time::timeout(std::time::Duration::from_secs(18), self.scrape_client_id())
+            .await.map_err(|_| "network")??;
+        #[cfg(not(target_os = "android"))]
         let id = self.scrape_client_id().await?;
         let _ = store::save(&self.dir.join("client.json"), &Cached { client_id: id.clone() });
         *self.client_id.lock().await = Some(id.clone());
@@ -140,6 +148,7 @@ impl Sc {
 
     /// Does SoundCloud accept this session? Ok(false) only on a clear 401
     /// with a working client id.
+    #[cfg(windows)]
     pub async fn token_works(&self, token: &str) -> Result<bool, String> {
         let mut cid = self.client_id(None).await?;
         for attempt in 0..2 {

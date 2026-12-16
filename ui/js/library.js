@@ -25,7 +25,7 @@ async function remote(path) {
 function load(me) {
   if (cache && cache.id === me.id && Date.now() - cache.at < 600e3) return cache.p;
   const mine = cache = { id: me.id, at: Date.now(), p: null };
-  mine.p = Promise.all([remote(`/users/${me.id}/track_likes`), remote("/me/play-history/tracks"), stats.heard()])
+  mine.p = Promise.all([me.publicOnly ? {tracks:me.songs || [],whole:true} : remote(`/users/${me.id}/track_likes`), me.publicOnly ? {tracks:[],whole:true} : remote("/me/play-history/tracks"), stats.heard()])
     .then(([likes, history, local]) => {
       if (!likes.whole || !history.whole) mine.at = Date.now() - 570e3;   // incomplete: try again soon
       return { likes: likes.tracks, heard: [...history.tracks, ...local] };

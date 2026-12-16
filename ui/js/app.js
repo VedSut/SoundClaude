@@ -1,3 +1,4 @@
+import { setupAndroid, website, forgetProfile } from "./android.js";
 import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, countWord, esc, explain } from "./api.js";
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
@@ -31,6 +32,9 @@ import * as together from "./together.js";
 import * as rescue from "./rescue.js";
 import * as dig from "./dig.js";
 
+const android = /Android/i.test(navigator.userAgent) && !!window.__TAURI__;
+const localLikes = () => JSON.parse(localStorage.getItem("sc.android.likes") || "[]");
+const onDevice = () => android && state.me?.id === "local";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -58,7 +62,7 @@ const state = {
 // ---------------------------------------------------------------- settings
 const pref = {
   get calm() { return localStorage.getItem("sc.calm") === "1"; },
-  get rail() { return localStorage.getItem("sc.rail") !== "0"; },
+  get rail() { if (android) return sessionStorage.getItem("rail") === "1"; return localStorage.getItem("sc.rail") !== "0"; },
   get pin() { return localStorage.getItem("sc.pin") !== "0"; },
   get startMini() { return localStorage.getItem("sc.startMini") === "1"; },
   get tray() { return localStorage.getItem("sc.tray") !== "0"; },
@@ -70,7 +74,7 @@ const pref = {
   get dCover() { return localStorage.getItem("sc.discordCover") !== "0"; },
   get dButton() { return localStorage.getItem("sc.discordButton") !== "0"; },
   get dTimer() { return localStorage.getItem("sc.discordTimer") !== "0"; },
-  set(k, on) { localStorage.setItem("sc." + k, on ? "1" : "0"); },
+  set(k, on) { if (android && k === "rail") return sessionStorage.setItem("rail", on ? "1" : "0"); localStorage.setItem("sc." + k, on ? "1" : "0"); },
 };
 const calm = () => pref.calm;
 document.body.classList.toggle("calm", pref.calm);
@@ -207,6 +211,7 @@ function setActive(name) {
   let active = null;
   $$(".side a[data-route]").forEach((a) => { const on = a.dataset.route === name; a.classList.toggle("active", on); if (on) active = a; });
   const ind = $(".side-indicator");
+  if (android && active) active.scrollIntoView({ block:"nearest", inline:"nearest" });
   if (active) { ind.style.opacity = 1; ind.style.transform = `translateY(${active.offsetTop}px)`; }
   else ind.style.opacity = 0;
 }
@@ -226,7 +231,7 @@ function emptyState(head, text, action) {
 }
 
 function failState(err, retry = true) {
-  if (err === "not_logged_in" || err === "session_expired" || err === "http_401") { signedOut(explain(err)); return ""; }
+  if (!state.me?.publicOnly && (err === "not_logged_in" || err === "session_expired" || err === "http_401")) { signedOut(explain(err)); return ""; }
   return emptyState("Не удалось загрузить", explain(err), retry ? '<button class="btn btn-ink" data-retry>Повторить</button>' : "");
 }
 view.addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) { cache.clear(); navigate(); } });
@@ -418,7 +423,10 @@ function loadPlaylist(id) {
     const system = id.startsWith("soundcloud:system-playlists:");
     const pl = await get(system ? `/system-playlists/${id}` : `/playlists/${id}`);
     const tracks = await hydrate((pl.tracks || []).filter((t) => t && t.id != null));
-    return { pl, tracks, system };
+      if (android && !pl.artwork_url && !pl.calculated_artwork_url) {
+        pl.calculated_artwork_url = tracks.find(t => t.artwork_url)?.artwork_url;
+      }
+      return { pl, tracks, system };
   }, 300e3).then(clean);
 }
 
@@ -473,7 +481,7 @@ function shelves(sels) {
 }
 
 async function renderFeed(r, token) {
-  const name = firstName(state.me);
+  const name = onDevice() ? "" : firstName(state.me);
   view.innerHTML = `
     <div class="page-head">${title(greeting() + (name ? ", " + name : ""))}</div>
     <div id="hero-slot"></div>
@@ -482,11 +490,12 @@ async function renderFeed(r, token) {
     <div id="feed-stream"></div>`;
   if (player.current) renderHero(player.current, player.queue, "Сейчас играет");
   const [stream, recent, mix] = await Promise.allSettled([
-    cached("stream", () => page("/stream", { linked_partitioning: "1", limit: "40" }), 60e3),
-    cached("recent", () => page("/me/play-history/tracks", { linked_partitioning: "1", limit: "12" }), 30e3),
+    state.me.publicOnly ? page("/search/tracks", {q:"electronic",limit:"30"}) : cached("stream", () => page("/stream", { linked_partitioning: "1", limit: "40" }), 60e3),
+    state.me.publicOnly ? {items:[]} : cached("recent", () => page("/me/play-history/tracks", { linked_partitioning: "1", limit: "12" }), 30e3),
     mixed(),
   ]);
   if (token !== routeToken) return;
+  if (state.me.publicOnly && stream.status === "rejected") { $("#feed-shelves").innerHTML = failState(stream.reason); return; }
   if ([stream, recent, mix].every((x) => x.status === "rejected")) {
     $("#feed-shelves").innerHTML = failState(stream.reason);
     return;
@@ -505,7 +514,7 @@ async function renderFeed(r, token) {
 
   const box = $("#feed-stream");
   if (streamTracks.length) {
-    box.innerHTML = `<h2 class="section-title">Новое от тех, на кого вы подписаны</h2><div id="feed-list"></div>`;
+    box.innerHTML = `<h2 class="section-title">${state.me.publicOnly ? "Электроника" : "Новое от тех, на кого вы подписаны"}</h2><div id="feed-list"></div>`;
     mountTrackList($("#feed-list"), stream.value, token, blocked.keep);
   } else if (stream.status === "fulfilled") {
     box.innerHTML = emptyState("Здесь появятся новинки от ваших подписок", "Подпишитесь на исполнителей на SoundCloud, и их новые треки будут приходить сюда.",
@@ -513,7 +522,7 @@ async function renderFeed(r, token) {
   }
   if (!player.current) {
     const heroList = streamTracks.length ? streamTracks : recentTracks;
-    renderHero(heroList[0], heroList, streamTracks.length ? "Свежее в ленте" : "Продолжить слушать");
+    renderHero(heroList[0], heroList, streamTracks.length ? (state.me.publicOnly ? "Электроника" : "Свежее в ленте") : "Продолжить слушать");
   }
 }
 
@@ -662,7 +671,7 @@ function renderOffline(r, token) {
 offline.onChange(() => { if (state.me && parseRoute().name === "offline") navigate(); });
 
 // Likes --------------------------------------------------------------------
-const likesFirst = () => cached("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
+const likesFirst = () => state.me.publicOnly ? Promise.resolve({ items: state.me.songs || localLikes(), next: null }) : cached("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
 
 async function renderLikes(r, token) {
   const tab = r.q.get("f") || "";
@@ -725,8 +734,8 @@ async function renderPlaylists(r, token) {
   }));
   const local = await lists.own();
   const [own, lib, mix] = await Promise.allSettled([
-    cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
-    cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
+    state.me.publicOnly ? {items:[]} : cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
+    state.me.publicOnly ? {items:state.me.sets || []} : cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
     mixed(),
   ]);
   if (token !== routeToken) return;
@@ -812,7 +821,7 @@ async function renderUser(r, token) {
       <div class="head-actions">
         <button class="btn btn-signal btn-sm" type="button" data-artist="play">${PLAY_ICON}Слушать</button>
         <button class="btn btn-ghost" type="button" data-artist="shuffle">${SHUFFLE_ICON}Перемешать</button>
-        ${u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>'}
+        ${state.me.publicOnly || u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>'}
         <button class="btn btn-ghost" type="button" data-open="${esc(u.permalink_url)}">Открыть на SoundCloud</button>
       </div>
       <div id="a-top">${skeleton(5)}</div><div id="a-sets"></div><div id="a-all"></div>`;
@@ -903,20 +912,26 @@ async function runSearch(q, token) {
     if (token !== routeToken || !slot || !mine.length) return;
     slot.innerHTML = `<h2 class="section-title first">В лайках и истории</h2><ul class="tracks">${trackRows(mine, registerList(mine))}</ul>`;
   });
-  const [users, tracks] = await Promise.allSettled([
-    cached("su:" + q, () => page("/search/users", { q, limit: "8" })),
-    cached("st:" + q, () => page("/search/tracks", { q, linked_partitioning: "1", limit: "40" })),
-  ]);
+  // A slow artist lookup should never hold up playback of track results.
+  cached("su:" + q, () => page("/search/users", { q, limit: "8" })).then(users => {
+    if (token !== routeToken || !$("#s-users")) return;
+    const us = users.items.filter(u => u?.kind === "user");
+    if (us.length) $("#s-users").innerHTML = `<h2 class="section-title first">Исполнители</h2><div class="shelf shelf-row">${userCards(us)}</div>`;
+  }).catch(() => {});
+  let tracks;
+  try {
+    tracks = await cached("st:" + q, () => page("/search/tracks", { q, linked_partitioning:"1", limit:"40" }));
+  } catch (e) {
+    if (token === routeToken && $("#s-tracks")) $("#s-tracks").innerHTML = failState(e);
+    return;
+  }
   if (token !== routeToken) return;
-  const us = users.status === "fulfilled" ? users.value.items.filter((u) => u?.kind === "user") : [];
-  $("#s-users").innerHTML = us.length ? `<h2 class="section-title first">Исполнители</h2><div class="shelf shelf-row">${userCards(us)}</div>` : "";
-  if (tracks.status === "rejected") { $("#s-tracks").innerHTML = failState(tracks.reason); return; }
-  if (!tracks.value.items.length) {
+  if (!tracks.items.length) {
     $("#s-tracks").innerHTML = emptyState("Ничего не нашлось", `По запросу «${q}» треков нет. Попробуйте написать иначе.`);
     return;
   }
-  $("#s-tracks").innerHTML = `<h2 class="section-title${us.length ? "" : " first"}">Треки</h2><div id="s-list"></div>`;
-  mountTrackList($("#s-list"), tracks.value, token);
+  $("#s-tracks").innerHTML = '<h2 class="section-title">Треки</h2><div id="s-list"></div>';
+  mountTrackList($("#s-list"), tracks, token);
   clearTimeout(searchSaveTimer);
   searchSaveTimer = setTimeout(() => rememberQuery(q), 1500);
 }
@@ -1045,9 +1060,10 @@ function renderSettings() {
         <h2>Аккаунт</h2>
         <div class="account">
           <img src="${esc((me.avatar_url || "").replace("-large", "-t200x200"))}" alt="">
-          <div class="set-text"><b>${esc(me.username || "")}</b><span>${esc(me.full_name || "Вход через браузер")}</span></div>
-          <button class="btn btn-ghost" type="button" data-open="${esc(me.permalink_url || "https://soundcloud.com")}">Профиль на SoundCloud</button>
-          <button class="btn btn-ink" type="button" id="logout">Выйти</button>
+          <div class="set-text"><b>${esc(me.username || "")}</b><span>${esc(me.website ? "Библиотека SoundCloud" : me.publicOnly ? "Гостевой режим" : me.full_name || "Вход через браузер")}</span></div>
+          ${me.website ? '<button class="btn btn-signal" data-site="sync">Обновить библиотеку</button><button class="btn btn-ghost" data-site="settings">Аккаунт на сайте</button><button class="btn btn-ghost" data-site="likes">Лайки на сайте</button><button class="btn btn-ghost" data-site="playlists">Плейлисты на сайте</button>' : ""}
+          <button ${me.publicOnly ? "hidden" : ""} class="btn btn-ghost" type="button" data-open="${esc(me.permalink_url || "https://soundcloud.com")}">Профиль на SoundCloud</button>
+          <button class="btn btn-ink" type="button" id="logout">${me.publicOnly ? "Отключить" : "Выйти"}</button>
         </div>
       </section>
       <section class="set-group">
@@ -1191,6 +1207,7 @@ function renderSettings() {
       b.textContent = update.info ? "Обновить" : "Проверить";
       return;
     }
+    if (android && e.target.closest("[data-site]")) { website(e.target.closest("[data-site]").dataset.site); return; }
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
   });
 }
@@ -1208,7 +1225,17 @@ function isLiked(t) {
 }
 async function toggleLike(t, btn) {
   const id = tid(t), me = state.me.id;
+  if (state.me.publicOnly && !onDevice()) { toast("Менять лайки можно на сайте SoundCloud"); return; }
   const on = !isLiked(t);
+  if (onDevice()) {
+    const tracks = localLikes().filter(x => tid(x) !== id);
+    if (on) tracks.unshift(t);
+    localStorage.setItem("sc.android.likes", JSON.stringify(tracks));
+    setLiked(t, on);
+    if (parseRoute().name === "likes") navigate();
+    toast(on ? "Сохранено на телефоне" : "Убрано из лайков");
+    return;
+  }
   // an older wish that was still waiting is replaced by this one
   if (pending.get(id)) pending.drop(id);
   setLiked(t, on);
@@ -1233,7 +1260,7 @@ async function toggleLike(t, btn) {
   }
 }
 function flushLikes() {
-  if (!state.me) return;
+  if (!state.me || state.me.publicOnly) return;
   pending.flush(() => { dropCache("likes"); library.forget(); },
     (entry) => { setLiked(entry.track, !entry.on); toast(`SoundCloud не принял лайк: ${entry.track.title}`); });
 }
@@ -1853,6 +1880,7 @@ function setWaiting(on) {
 }
 
 loginBtn.addEventListener("click", async () => {
+  if (android) return website();
   showLoginError("");
   setWaiting(true);
   try {
@@ -1930,6 +1958,11 @@ function sweep(wave, ms) {
 
 function showSignedInChrome(on) {
   $("#login").hidden = on;
+  if (android) {
+    const account = $(".mobile-account");
+    account.hidden = !on;
+    account.textContent = onDevice() ? "Войти" : "Профиль";
+  }
   $(".side").hidden = !on;
   view.hidden = !on;
   $(".dock").hidden = !on;
@@ -1938,6 +1971,10 @@ function showSignedInChrome(on) {
 }
 
 function signedOut(msg) {
+  ++routeToken;
+  clearTimeout(searchTimer);
+  clearTimeout(searchSaveTimer);
+  if (android) forgetProfile();
   state.me = null;
   syncClip();
   localStorage.removeItem("sc.me");
@@ -1955,12 +1992,15 @@ function signedOut(msg) {
 }
 
 function signedIn(me) {
+  if (me.website) {
+    if (state.me && state.me.id !== me.id) player.stop();
+    cache.clear();
+  }
   state.me = me;
   syncClip();
   localStorage.setItem("sc.me", JSON.stringify({ id: me.id, username: me.username, first_name: me.first_name, avatar_url: me.avatar_url, likes_count: me.likes_count }));
-  pending.use(me.id); library.forget();
-  setTimeout(flushLikes, 5000);
-  setTimeout(lookForLost, 25e3);
+  pending.use(me.publicOnly ? null : me.id); library.forget();
+  if (!me.publicOnly) { setTimeout(flushLikes, 5000); setTimeout(lookForLost, 25e3); }
   showSignedInChrome(true);
   $(".me-name").textContent = me?.username || "";
   const av = $(".me-avatar");
@@ -1971,7 +2011,8 @@ function signedIn(me) {
   // know what's liked without opening the Likes page, and without a connection
   state.liked.clear();
   try { JSON.parse(localStorage.getItem("sc.liked." + me.id) || "[]").forEach((id) => state.liked.add(String(id))); } catch {}
-  page(`/users/${me.id}/track_likes`, { linked_partitioning: "1", limit: "200" })
+  if (me.website) { me.songs.forEach(t => state.liked.add(tid(t))); saveLiked(); }
+  else if (!onDevice()) page(`/users/${me.id}/track_likes`, { linked_partitioning: "1", limit: "200" })
     .then((p) => {
       if (state.me?.id !== me.id) return;
       if (!p.next) state.liked.clear();      // this is the whole list
@@ -1981,7 +2022,7 @@ function signedIn(me) {
       if (player.current && state.liked.has(tid(player.current))) setLiked(player.current, true);
     })
     .catch(() => {});
-  if (!location.hash || location.hash === "#") history.replaceState(null, "", "#/feed");
+  if (!location.hash || location.hash === "#") history.replaceState(null, "", onDevice() ? "#/search" : me.publicOnly ? "#/likes" : "#/feed");
   navigate(true);
 }
 
@@ -2003,7 +2044,10 @@ async function boot() {
 
   await Promise.all([resume.init(), blocked.init, watchZoom()]);   // before the intro measures the window
   let me = null;
-  if (st.logged_in) {
+  if (android) {
+    me = setupAndroid({enter:signedIn, leave:signedOut, error:showLoginError, guestMode:onDevice, notify:toast});
+  }
+  if (!me && st.logged_in) {
     try { me = await get("/me"); } catch (e) {
       // no connection: open as the last account, so saved tracks can play
       if (e === "network" || e === "no_client_id") { try { me = JSON.parse(localStorage.getItem("sc.me") || "null"); } catch {} }
@@ -2017,9 +2061,9 @@ async function boot() {
   const startMini = !!me && pref.startMini && localStorage.getItem("sc.introSeen");
   if (startMini) setMini(true); else invoke("show_main").catch(() => {});
 
-  invoke("browsers").then(renderBrowsers).catch(() => {});
+  if (!android) invoke("browsers").then(renderBrowsers).catch(() => {});
   // also on the sign-in screen: an update may be exactly what fixes signing in
-  setTimeout(() => checkUpdate(false), 8000);
+  if (!android) setTimeout(() => checkUpdate(false), 8000);
   syncPlayButtons();
   const peaks = signaturePeaks(loginWave.count);
   loginWave.setPeaks(peaks, false);

@@ -6,7 +6,8 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "android": "pwsh -NoProfile -File scripts/android.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

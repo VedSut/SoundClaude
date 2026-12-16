@@ -1,0 +1,6 @@
+{
+  "identifier": "android-notification-status",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["notification:allow-is-permission-granted"]
+}
