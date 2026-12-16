@@ -107,6 +107,8 @@ body.fullscreen .stage { top: 0; }
 /* ---------- search in the user's own music ---------- */
 #s-mine:not(:empty) { margin-bottom: 26px; }
 .pending-note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+/* the toolbar normally tucks up under the header; under the note it must not */
+.pending-note + .tools { margin-top: 14px; }
 
 /* ---------- theme from the cover ---------- */
 :root[data-theme="cover"] {
