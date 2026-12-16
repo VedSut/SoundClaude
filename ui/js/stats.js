@@ -36,6 +36,17 @@ export function watch(player) {
 /** Every track listened to in this app, for searching. */
 export async function heard() { await loading; return Object.values(data.tracks); }
 
+/** Ids of tracks listened to (at least a little) in the last `days` days. */
+export async function recent(days) {
+  await loading;
+  const from = dayKey(new Date(Date.now() - days * 864e5)), out = new Set();
+  for (const [day, list] of Object.entries(data.days)) {
+    if (day < from) continue;
+    for (const [id, sec] of Object.entries(list)) if (sec > 15) out.add(id);
+  }
+  return out;
+}
+
 export async function clear() { await loading; data = { days: {}, tracks: {} }; await invoke("data_save", { name: "stats", value: data }); }
 
 /** Everything the page shows for "week" | "month" | "all". */

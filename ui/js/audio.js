@@ -19,6 +19,11 @@ export class Engine {
     this.bus = ctx.createGain();
     this.master = ctx.createGain();
     this.master.connect(ctx.destination);
+    this.out = ctx.createGain();       // the finished sound, before the volume (clips record it)
+    this.out.connect(this.master);
+    this.bass = ctx.createBiquadFilter();
+    this.bass.type = "lowshelf"; this.bass.frequency.value = 110; this.bass.gain.value = 0;
+    this.bassOn = false;
     this.eq = BANDS.map((f, i) => {
       const b = ctx.createBiquadFilter();
       b.type = i === 0 ? "lowshelf" : i === BANDS.length - 1 ? "highshelf" : "peaking";
@@ -32,7 +37,7 @@ export class Engine {
     lim.attack.value = 0.002; lim.release.value = 0.12;
     const trim = ctx.createGain();     // undoes the make-up gain browsers add
     trim.gain.value = fromDb(-1.2);
-    [this.pre, ...this.eq, lim, trim, this.master].reduce((a, b) => (a.connect(b), b));
+    [this.pre, ...this.eq, this.bass, lim, trim, this.out].reduce((a, b) => (a.connect(b), b));
 
     // BS.1770-style weighting, only for measuring
     this.weigh = ctx.createBiquadFilter();
@@ -51,11 +56,11 @@ export class Engine {
 
   /** With nothing switched on the sound goes straight through, untouched. */
   route() {
-    const on = this.even || this.gains.some((g) => g !== 0);
+    const on = this.even || this.bassOn || this.gains.some((g) => g !== 0);
     if (on === this.processed) return;
     this.processed = on;
     this.bus.disconnect();
-    this.bus.connect(on ? this.pre : this.master);
+    this.bus.connect(on ? this.pre : this.out);
     if (this.scope) this.bus.connect(this.scope);     // disconnect() dropped it too
     if (this.wetOn) this.bus.connect(this.verb);
   }
@@ -71,7 +76,7 @@ export class Engine {
       }
       this.verb = ctx.createConvolver(); this.verb.buffer = ir;
       this.wet = ctx.createGain(); this.wet.gain.value = 0;
-      this.verb.connect(this.wet).connect(this.master);
+      this.verb.connect(this.wet).connect(this.out);
     }
     if (!this.verb) return;
     clearTimeout(this.dry);
@@ -98,8 +103,20 @@ export class Engine {
     this.gains = BANDS.map((_, i) => clamp(+gains?.[i] || 0, -12, 12));
     const t = this.ctx.currentTime;
     this.eq.forEach((b, i) => b.gain.setTargetAtTime(this.gains[i], t, 0.03));
-    this.pre.gain.setTargetAtTime(fromDb(-Math.max(0, ...this.gains) * 0.7), t, 0.03);
+    this.headroom();
     this.route();
+  }
+
+  setBass(on) {
+    this.bassOn = !!on;
+    this.bass.gain.setTargetAtTime(on ? 9 : 0, this.ctx.currentTime, 0.05);
+    this.headroom();
+    this.route();
+  }
+
+  headroom() {
+    const boost = Math.max(0, ...this.gains) + (this.bassOn ? 6 : 0);
+    this.pre.gain.setTargetAtTime(fromDb(-boost * 0.7), this.ctx.currentTime, 0.03);
   }
 
   setMaster(v) { this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.015); }

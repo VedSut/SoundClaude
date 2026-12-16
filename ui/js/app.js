@@ -22,6 +22,12 @@ import * as offline from "./offline.js";
 import * as pending from "./pending.js";
 import * as library from "./library.js";
 import * as cover from "./cover.js";
+import * as tone from "./tone.js";
+import * as taste from "./taste.js";
+import * as folders from "./folders.js";
+import { Dj } from "./dj.js";
+import * as clip from "./clip.js";
+import * as together from "./together.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -299,6 +305,7 @@ function trackMenu(t, at) {
     t.user && { label: "К исполнителю", sep: can, run: () => { location.hash = `#/user/${t.user.id}`; } },
     !offline.has(t) && can && { label: "Сохранить офлайн", run: () => offline.save([t], toast) },
     offline.has(t) && { label: "Удалить из офлайна", run: () => act(async () => { await offline.remove(t); return "Удалено из офлайна"; }) },
+    { label: "В папку", run: () => folders.menu(t, at, toast, () => { if (parseRoute().name === "likes") navigate(); }) },
     link && { label: "Скопировать ссылку", run: () => navigator.clipboard.writeText(link)
       .then(() => toast("Ссылка скопирована"), () => toast("Не удалось скопировать ссылку")) },
     link && { label: "Открыть на SoundCloud", run: () => openExternal(link) },
@@ -542,6 +549,7 @@ function renderHero(t, list, kicker) {
 
 /** Header with artwork, title and play / shuffle; `getTracks` returns what to play. */
 function bigHead({ img, collage, kicker, name, sub, getTracks, all, local }) {
+  if (collage && collage.length < 4) { img = collage[0] || ""; collage = null; }   // too few for a grid
   const cover = collage
     ? `<div class="collage">${collage.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>`
     : `<img src="${esc(img)}" alt="">`;
@@ -569,6 +577,51 @@ function bigHead({ img, collage, kicker, name, sub, getTracks, all, local }) {
   } };
 }
 
+// Folders and forgotten likes ------------------------------------------------
+async function renderLikesTab(tab, token) {
+  const folder = tab !== "old";
+  view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs(tab)}<div id="tab-body">${skeleton()}</div>`;
+  await folders.ready;
+  if (token !== routeToken) return;
+  let list, name, sub;
+  if (folder) {
+    const f = folders.get(tab);
+    if (!f) { location.hash = "#/likes"; return; }
+    list = f.tracks.slice(); name = f.name; sub = tracksWord(list.length);
+  } else {
+    const all = [];
+    try {
+      let p = await likesFirst();
+      for (let n = 0; ; n++) {
+        all.push(...p.items.map(trackOf).filter(Boolean));
+        if (!p.next || n > 60 || token !== routeToken) break;
+        p = await page(p.next);
+      }
+    } catch (e) { if (token === routeToken) $("#tab-body").innerHTML = failState(e); return; }
+    const recent = await stats.recent(60);
+    if (token !== routeToken) return;
+    list = taste.shuffle(all.filter((t) => playable(t) && !recent.has(tid(t)))).slice(0, 40);
+    name = "Забытые"; sub = "Лайкнуты, но не включались в SoundClaude последние два месяца";
+  }
+  $(".page-head").remove();
+  const body = $("#tab-body");
+  if (!list.length) {
+    body.innerHTML = folder
+      ? emptyState(`В папке «${name}» пока пусто`, "Откройте меню у трека (три точки), нажмите «В папку» и выберите эту папку.", '<button class="btn btn-ghost" type="button" data-folder-edit>Переименовать или удалить</button>')
+      : emptyState("Забытых треков нет", "Все ваши лайки звучали за последние два месяца.");
+  } else {
+    const head = bigHead({ collage: list.map((t) => art(t, "t300x300")).filter(Boolean), name, sub, getTracks: () => list });
+    body.innerHTML = head.html + (folder ? '<div class="tools"><button class="btn btn-ghost" type="button" data-folder-edit>Переименовать или удалить</button></div>' : "") + `<ul class="tracks">${trackRows(list, registerList(list))}</ul>`;
+    head.bind(body);
+  }
+  $("[data-folder-edit]")?.addEventListener("click", (e) => folders.edit(tab, e.currentTarget, toast, (gone) => {
+    if (gone) location.hash = "#/likes"; else navigate();
+  }));
+}
+view.addEventListener("click", (e) => {
+  if (e.target.closest("[data-folder-new]")) folders.create(toast, (id) => { location.hash = `#/likes?f=${id}`; });
+});
+
 // Offline ------------------------------------------------------------------
 function renderOffline(r, token) {
   view.innerHTML = `<div class="page-head">${title("Офлайн")}</div>`;
@@ -591,7 +644,12 @@ offline.onChange(() => { if (state.me && parseRoute().name === "offline") naviga
 const likesFirst = () => cached("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
 
 async function renderLikes(r, token) {
+  const tab = r.q.get("f") || "";
+  if (tab) return renderLikesTab(tab, token);
   view.innerHTML = `<div id="likes-head"><div class="page-head">${title("Лайки")}</div></div><div id="likes-list">${skeleton()}</div>`;
+  folders.ready.then(() => {
+    if (token === routeToken && $("#likes-head") && !$(".like-tabs")) $("#likes-head").insertAdjacentHTML("afterend", folders.tabs(""));
+  });
   try {
     const first = await likesFirst();
     if (token !== routeToken) return;
@@ -981,6 +1039,7 @@ function renderSettings() {
         <h2>Музыка</h2>
         ${setRow("s-even", "Ровная громкость", "Тихие и громкие треки звучат одинаково, без скачков между ними.", sound.pref.even)}
         ${sound.crossfadeRow()}
+        ${sound.mixRows()}
         ${setRow("s-autoplay", "Музыка не кончается", "Когда список доиграл, сами включаются похожие треки.", pref.autoplay)}
         ${setRow("s-comments", "Комментарии на волне", "В полноэкранном плеере видно, что и на какой секунде писали слушатели.", localStorage.getItem("sc.comments") !== "0")}
       </section>
@@ -1402,7 +1461,8 @@ document.addEventListener("click", (e) => {
   else if (act === "rail") { pref.set("rail", !pref.rail); syncRail(); }
   else if (act === "mini") setMini(true);
   else if (act === "sleep") sleepMenu(btn);
-  else if (act === "speed") sound.speedMenu(player, btn);
+  else if (act === "clip") clip.open(player, toast);
+  else if (act === "together") together.open();
   else if (act === "loop") loopPress();
   const open = e.target.closest("[data-open]")?.dataset.open;
   if (open) openExternal(open);
@@ -1419,8 +1479,10 @@ vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume()
 syncVolume();
 
 sound.apply(player);
-sound.syncSpeed(player, $(".speed-btn"));
-player.addEventListener("rate", () => sound.syncSpeed(player, $(".speed-btn")));
+tone.init(player, $(".speed-btn"), $(".bass-btn"), toast);
+taste.watch(player);
+player.dj = new Dj(player);
+together.init(player, toast);
 stats.watch(player);
 
 // ---------------------------------------------------------------- endless music

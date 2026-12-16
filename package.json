@@ -2,7 +2,7 @@
   "name": "soundclaude",
   "private": true,
   "license": "GPL-3.0-only",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

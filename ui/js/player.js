@@ -46,7 +46,12 @@ export class Player extends EventTarget {
     this.fade = 1;              // sleep timer fade, on top of the chosen volume
     this.crossfade = 0;         // seconds; 0: the next track starts right at the end
     this.rate = 1;
-    this.fx = null;             // null | "slowed" | "nightcore"
+    this.tone = { rate: 1, reverb: 0, pitch: false };
+    this.order = shuffled;      // how shuffle orders a list (the app may make it smarter)
+    this.dj = null;             // beat-matched transitions, set by the app
+    this.plan = null;           // the coming one
+    this.hold = false;          // a clip is being recorded: stay on this track
+    this.follow = false;        // listening to someone else's room: they pick what is next
     this.loop = null;           // { a, b } seconds; b is null while only the start is marked
     this.loopTimer = 0;
     this.armed = 0;             // timer of the coming transition
@@ -57,8 +62,9 @@ export class Player extends EventTarget {
       const on = (ev, fn) => d.audio.addEventListener(ev, () => { if (this.deck === d) fn(d.audio); });
       on("timeupdate", () => { this.keepLoop(); this.emit("time"); this.prepare(); });
       on("durationchange", () => this.emit("time"));
-      on("play", () => this.emit("state"));
-      on("pause", () => { this.engine.rest(); this.emit("state"); });
+      on("play", () => { this.engine.wake(); this.emit("state"); });
+      // the event arrives late: by then playback may have been started again
+      on("pause", (a) => { if (a.paused) this.engine.rest(); this.emit("state"); });
       on("playing", () => { this.loading = false; this.failures = 0; this.emit("state"); });
       on("waiting", () => { this.loading = true; this.emit("state"); });
       on("loadedmetadata", (a) => {
@@ -68,7 +74,9 @@ export class Player extends EventTarget {
       });
       on("ended", () => {
         if (!this.attached) return;
+        if (this.hold) return;
         if (this.loop?.b != null) { this.audio.currentTime = this.loop.a; this.play().catch(() => {}); return; }
+        if (this.follow) { this.emit("state"); return; }
         this.next(true);
       });
       on("error", () => { if (this.current && this.attached) this.lost(); });
@@ -145,7 +153,7 @@ export class Player extends EventTarget {
   mix(i) {
     this.original = this.queue.slice();
     const cur = this.queue[i];
-    this.queue = [cur, ...shuffled(this.queue.filter((_, k) => k !== i))].filter(Boolean);
+    this.queue = [cur, ...this.order(this.queue.filter((_, k) => k !== i))].filter(Boolean);
     return cur ? 0 : -1;
   }
 
@@ -156,7 +164,7 @@ export class Player extends EventTarget {
     let end = this.queue.length;
     while (end - 1 > this.index && this.similar.has(this.queue[end - 1])) end--;
     if (this.original) {
-      const rest = shuffled([...this.queue.slice(this.index + 1, end), ...more]);
+      const rest = this.order([...this.queue.slice(this.index + 1, end), ...more]);
       this.queue.splice(this.index + 1, end - this.index - 1, ...rest);
       this.original.push(...more);
     } else this.queue.splice(end, 0, ...more);
@@ -340,7 +348,10 @@ export class Player extends EventTarget {
   /** The prepared deck becomes the playing one. */
   takeSpare(flowing) {
     const old = this.deck, next = this.spare;
-    const sec = flowing ? this.overlap() : 0;
+    const plan = flowing && this.plan?.track === next.track ? this.plan : null;
+    this.plan = null;
+    const sec = plan ? plan.sec : flowing ? this.overlap() : 0;
+    if (plan) this.dj.land(next.audio, plan, this.rate);
     this.deck = next;
     this.attached = true;
     this.startAt = null;
@@ -355,13 +366,13 @@ export class Player extends EventTarget {
 
   /** Runs while playing: loads the next track ahead, then hands over on time. */
   prepare() {
-    if (!this.attached || this.startAt != null || this.loop?.b != null) return;
+    if (!this.attached || this.startAt != null || this.loop?.b != null || this.hold) return;
     const left = (this.duration - this.time) / this.rate;
-    const auto = this.repeat !== "one" && !this.stopAfter;
+    const auto = this.repeat !== "one" && !this.stopAfter && !this.follow;
     const next = auto ? this.queue[this.upcoming(1)[0]] : null;
     const d = this.spare;
     if (d.track && d.track !== next) d.release();          // the queue has changed
-    if (!next || left > 25 + this.crossfade || d.tail) return;
+    if (!next || left > 25 + this.crossfade + (this.dj?.on ? 25 : 0) || d.tail) return;
     if (!d.track) {
       if (this.unready === next) return;                   // failed once: the usual path will deal with it
       d.track = next;
@@ -371,34 +382,29 @@ export class Player extends EventTarget {
       }).catch(() => { if (d.track === next && this.deck !== d) { this.unready = next; d.release(); } });
       return;
     }
-    const wait = left - (this.overlap() || 0.06);
+    const plan = this.plan = this.dj && this.rate === 1 ? this.dj.plan(this.current, next, this.duration, this.time) : null;
+    const lead = plan ? plan.sec : this.overlap() || 0.06;
+    const wait = left - lead;
     if (this.armed || !d.attached || !this.playing || wait > 0.6) return;
     this.armed = setTimeout(() => {
       this.armed = 0;
-      const late = (this.duration - this.time) / this.rate - (this.overlap() || 0.06);
+      const late = (this.duration - this.time) / this.rate - lead;
       if (this.playing && this.spare.track === next && this.spare.audio.readyState >= 3 && late < 0.2) this.next(true, true);
     }, Math.max(0, wait * 1000));
   }
 
+  /** A transition may not outlive what planned it. */
+  unplan() { this.plan = null; }
+
   setCrossfade(sec) { this.crossfade = sec; }
 
-  /** Slowed + reverb and nightcore: speed and pitch move together. */
-  setFx(fx) {
-    const F = { slowed: [0.85, 0.42], nightcore: [1.25, 0] }[fx];
-    this.fx = F ? fx : null;
-    for (const d of this.decks) d.audio.preservesPitch = !F;
-    this.engine.setReverb(F ? F[1] : 0);
-    this.applyRate(F ? F[0] : 1);
-  }
-
-  setRate(r) {
-    if (this.fx) { this.fx = null; for (const d of this.decks) d.audio.preservesPitch = true; this.engine.setReverb(0); }
-    this.applyRate(r);
-  }
-
-  applyRate(r) {
-    this.rate = r;
-    for (const d of this.decks) { d.audio.defaultPlaybackRate = r; d.audio.playbackRate = r; }
+  /** Speed, reverb, and whether the pitch follows the speed (as on a turntable). */
+  setTone({ rate, reverb, pitch }) {
+    this.tone = { rate, reverb, pitch };
+    this.engine.setReverb(reverb);
+    for (const d of this.decks) d.audio.preservesPitch = !pitch;
+    this.rate = rate;
+    for (const d of this.decks) { d.audio.defaultPlaybackRate = rate; d.audio.playbackRate = rate; }
     this.emit("rate");
   }
 
@@ -458,6 +464,7 @@ export class Player extends EventTarget {
       this.emit("slept");
       return;
     }
+    if (auto && this.follow) return;
     if (auto && this.repeat === "one" && !this.failures) { this.setTime(0); this.play().catch(() => {}); return; }
     let up = this.upcoming(1)[0];
     if (up == null && this.refill) {
@@ -469,7 +476,7 @@ export class Player extends EventTarget {
     if (up != null) return this.playIndex(up, { auto, flowing });
     if (this.repeat === "all" || !auto) {
       // around again; a shuffled list gets a new order
-      if (this.original) this.queue = shuffled(this.queue);
+      if (this.original) this.queue = this.order(this.queue);
       const first = this.queue.findIndex(playable);
       if (first >= 0) return this.playIndex(first, { auto });
     }

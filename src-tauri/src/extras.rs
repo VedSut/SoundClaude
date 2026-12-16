@@ -226,9 +226,52 @@ pub fn save_picture(app: AppHandle, name: String, png: String) -> Result<String,
     Ok(path.display().to_string())
 }
 
+/// A file name out of a track's title: no path parts, nothing Windows refuses.
+fn clip_name(raw: &str) -> String {
+    let s: String = raw
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c })
+        .take(120)
+        .collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = s.trim_matches(['.', ' ']);
+    if s.is_empty() { "clip".into() } else { format!("SoundClaude {s}") }
+}
+
+/// Saves a recorded clip into Videos\SoundClaude and shows it in Explorer.
+#[tauri::command]
+pub async fn save_clip(app: AppHandle, name: String, ext: String, data: String) -> Result<String, String> {
+    if ext != "mp4" && ext != "webm" {
+        return Err("bad_name".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "bad_data")?;
+    let video = bytes.get(4..8) == Some(b"ftyp") || bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    if !video || bytes.len() > 400_000_000 {
+        return Err("bad_data".into());
+    }
+    let dir = app.path().video_dir().map_err(|e| e.to_string())?.join("SoundClaude");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let base = clip_name(&name);
+    let mut path = dir.join(format!("{base}.{ext}"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{base} {n}.{ext}"));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
+    Ok(path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_names_stay_in_their_folder() {
+        assert_eq!(clip_name("..\\..\\evil/x: y?"), "SoundClaude evil x y");
+        assert_eq!(clip_name(" ... "), "clip");
+    }
 
     #[test]
     fn only_soundcloud_addresses() {

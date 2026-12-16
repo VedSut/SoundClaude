@@ -2,7 +2,6 @@
 
 import { BANDS } from "./audio.js";
 import { esc } from "./api.js";
-import { openMenu } from "./menu.js";
 
 const PRESETS = [
   ["flat", "Без изменений", [0, 0, 0, 0, 0, 0]],
@@ -36,6 +35,15 @@ export function crossfadeRow() {
       `<button class="chip" type="button" role="radio" data-crossfade="${v}" aria-checked="${pref.crossfade === v}">${n}</button>`).join("")}</div></div>`;
 }
 
+export function mixRows() {
+  const row = (key, on, head, text) => `<div class="set-row"><div class="set-text"><b>${head}</b><span>${text}</span></div>
+    <button class="switch" type="button" role="switch" data-mix="${key}" aria-label="${head}" aria-checked="${on}"></button></div>`;
+  return row("dj", localStorage.getItem("sc.dj") === "1", "Диджейский переход",
+      "Следующий трек подстраивается под темп и заходит в бит. Если темп не удалось определить или он слишком разный, переход будет обычным.") +
+    row("smart", localStorage.getItem("sc.smart") !== "0", "Умное перемешивание",
+      "Чаще ставит то, что вы дослушиваете, реже то, что пропускаете, и старается не ставить одного исполнителя подряд.");
+}
+
 export function eqSection() {
   const g = read(), cur = presetOf(g);
   return `<section class="set-group" id="eq"><h2>Эквалайзер</h2>
@@ -65,6 +73,14 @@ export function bind(root, player) {
   });
   eq.addEventListener("input", () => show([...eq.querySelectorAll("[data-band]")].map((i) => +i.value)));
   root.addEventListener("click", (e) => {
+    const m = e.target.closest("[data-mix]");
+    if (m) {
+      const on = m.getAttribute("aria-checked") !== "true";
+      m.setAttribute("aria-checked", on);
+      localStorage.setItem("sc." + m.dataset.mix, on ? "1" : "0");
+      player.unplan();
+      return;
+    }
     const b = e.target.closest("[data-crossfade]"); if (!b) return;
     localStorage.setItem("sc.crossfade", b.dataset.crossfade);
     player.setCrossfade(pref.crossfade);
@@ -72,19 +88,3 @@ export function bind(root, player) {
   });
 }
 
-const rateText = (r) => String(r).replace(".", ",") + "×";
-export function speedMenu(player, btn) {
-  openMenu([
-    { label: "Замедленно, с эхом", checked: player.fx === "slowed", run: () => player.setFx("slowed") },
-    { label: "Nightcore", checked: player.fx === "nightcore", run: () => player.setFx("nightcore") },
-    ...[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r, i) => ({
-      label: r === 1 ? "Обычная скорость" : rateText(r), sep: !i, checked: !player.fx && player.rate === r, run: () => player.setRate(r),
-    })),
-  ], btn, "Скорость");
-}
-export function syncSpeed(player, btn) {
-  btn.querySelector("b").textContent = rateText(player.rate);
-  btn.setAttribute("aria-pressed", player.rate !== 1);
-  btn.title = player.fx === "slowed" ? "Замедленно, с эхом" : player.fx === "nightcore" ? "Nightcore" : `Скорость: ${rateText(player.rate)}`;
-  btn.setAttribute("aria-label", btn.title);
-}

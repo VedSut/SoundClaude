@@ -352,7 +352,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
-        "stats" | "loudness" | "playlists" | "blocked" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
+        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }
@@ -585,6 +585,8 @@ pub fn run() {
             hotkeys_set,
             update_install,
             offline::offline_save,
+            offline::track_audio,
+            extras::save_clip,
             offline::offline_list,
             offline::offline_read,
             offline::offline_remove,

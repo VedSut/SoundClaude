@@ -71,25 +71,41 @@ fn parts(base: &str, text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-#[tauri::command]
-pub async fn offline_save(sc: State<'_, Sc>, id: String, track: Value) -> Result<Value, String> {
-    check(&id)?;
-    let stream = sc.resolve_stream(&id).await?;
+/// The whole sound of a track, as one file.
+async fn download(sc: &Sc, id: &str) -> Result<Vec<u8>, String> {
+    let stream = sc.resolve_stream(id).await?;
     let mut audio = Vec::new();
     if stream.kind == "hls" {
-        let text = String::from_utf8(fetch(&sc, &stream.url).await?).map_err(|_| "offline_format")?;
+        let text = String::from_utf8(fetch(sc, &stream.url).await?).map_err(|_| "offline_format")?;
         for url in parts(&stream.url, &text)? {
-            audio.extend(fetch(&sc, &url).await?);
+            audio.extend(fetch(sc, &url).await?);
             if audio.len() > LIMIT {
                 return Err("offline_too_big".into());
             }
         }
     } else {
-        audio = fetch(&sc, &stream.url).await?;
+        audio = fetch(sc, &stream.url).await?;
     }
     if audio.len() < 1024 {
         return Err("no_stream".into());
     }
+    Ok(audio)
+}
+
+/// For tempo analysis: the saved file if there is one, otherwise fetched and not kept.
+#[tauri::command]
+pub async fn track_audio(sc: State<'_, Sc>, id: String) -> Result<tauri::ipc::Response, String> {
+    check(&id)?;
+    if let Ok(bytes) = std::fs::read(folder(&sc).join(format!("{id}.audio"))) {
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
+    Ok(tauri::ipc::Response::new(download(&sc, &id).await?))
+}
+
+#[tauri::command]
+pub async fn offline_save(sc: State<'_, Sc>, id: String, track: Value) -> Result<Value, String> {
+    check(&id)?;
+    let audio = download(&sc, &id).await?;
 
     let mut track = track;
     if !track.is_object() {
