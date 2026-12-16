@@ -15,9 +15,26 @@ Set-Location "$PSScriptRoot\.."
 if ($args[0] -in @("build", "dev", "open")) {
     $activity = "src-tauri/gen/android/app/src/main/java/app/soundclaude/mobile/MainActivity.kt"
     if (!(Test-Path $activity)) { throw "Run npm run android -- init --ci --skip-targets-install" }
-    Copy-Item scripts/android/MainActivity.kt $activity
+    Copy-Item scripts/android/*.kt (Split-Path $activity)
     $manifest = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
     [xml]$xml = Get-Content $manifest -Raw
+    $ns = "http://schemas.android.com/apk/res/android"
+    foreach ($permission in "FOREGROUND_SERVICE","FOREGROUND_SERVICE_MEDIA_PLAYBACK") {
+        $name = "android.permission.$permission"
+        if (!$xml.SelectSingleNode("/manifest/uses-permission[@*='$name']")) {
+            $entry = $xml.CreateElement("uses-permission")
+            $null = $entry.SetAttribute("name",$ns,$name)
+            $null = $xml.DocumentElement.PrependChild($entry)
+        }
+    }
+    if (!$xml.SelectSingleNode("/manifest/application/service[@*='.PlaybackService']")) {
+        $service = $xml.CreateElement("service")
+        $null = $service.SetAttribute("name",$ns,".PlaybackService")
+        $null = $service.SetAttribute("exported",$ns,"false")
+        $null = $service.SetAttribute("foregroundServiceType",$ns,"mediaPlayback")
+        $null = $xml.manifest.application.AppendChild($service)
+    }
+    $xml.Save((Resolve-Path $manifest).Path)
     if (!$xml.SelectSingleNode('/manifest/queries/intent/data[@*="https"]')) {
         $queries = $xml.CreateElement("queries")
         $queries.InnerXml = '<intent xmlns:android="http://schemas.android.com/apk/res/android"><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>'

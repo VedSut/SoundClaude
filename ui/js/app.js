@@ -1,4 +1,4 @@
-import { setupAndroid, website, forgetProfile } from "./android.js";
+import { bindPlayback, setupAndroid, website, forgetProfile } from "./android.js";
 import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, countWord, esc, explain } from "./api.js";
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
@@ -49,6 +49,7 @@ const SHUFFLE_ICON = '<svg viewBox="0 0 24 24"><path d="M4 7h3.5c2 0 3.2 1 4.2 2
 const VERIFIED = '<svg class="verified" viewBox="0 0 24 24" aria-label="Подтверждённый аккаунт"><path d="M12 2.5 14.6 4.4l3.2-.1 1 3 2.6 1.9-1 3 1 3-2.6 1.9-1 3-3.2-.1L12 21.5l-2.6-1.9-3.2.1-1-3-2.6-1.9 1-3-1-3 2.6-1.9 1-3 3.2.1z"/><path d="m8.5 12 2.4 2.4 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const player = new Player();
+if (android) bindPlayback(player);
 const state = {
   me: null,
   liked: new Set(),
@@ -1225,7 +1226,11 @@ function isLiked(t) {
 }
 async function toggleLike(t, btn) {
   const id = tid(t), me = state.me.id;
-  if (state.me.publicOnly && !onDevice()) { toast("Менять лайки можно на сайте SoundCloud"); return; }
+  if (state.me.website) {
+    if (t.permalink_url) website(new URL(t.permalink_url).pathname.slice(1));
+    else website("likes");
+    return;
+  }
   const on = !isLiked(t);
   if (onDevice()) {
     const tracks = localLikes().filter(x => tid(x) !== id);
@@ -1990,6 +1995,17 @@ function signedOut(msg) {
   showLoginError(msg);
   history.replaceState(null, "", "#");
 }
+
+if (android) window.addEventListener("library-refresh", ({detail:profile}) => {
+  if (!state.me?.website || state.me.id !== profile.id) return;
+  state.me = profile;
+  state.liked = new Set(profile.songs.map(tid));
+  saveLiked();
+  library.forget();
+  cache.clear();
+  if (["likes", "playlists"].includes(parseRoute().name)) navigate();
+  toast("Библиотека обновлена");
+});
 
 function signedIn(me) {
   if (me.website) {

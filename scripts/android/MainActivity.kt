@@ -18,13 +18,25 @@ import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
     private var site: Dialog? = null
+    private var backgroundReader: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
     }
 
+    private var player: WebView? = null
+
+    override fun onPause() {
+        super.onPause()
+        if (PlaybackService.active != null) player?.onResume()
+    }
+
     override fun onDestroy() {
+        PlaybackService.send = null
+        PlaybackService.active?.stopSelf()
+        player = null
+        backgroundReader?.dismiss()
         site?.dismiss()
         super.onDestroy()
     }
@@ -32,24 +44,51 @@ class MainActivity : TauriActivity() {
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        player = webView
+        WebViewCompat.addWebMessageListener(webView, "NowPlaying", setOf("http://tauri.localhost", "https://tauri.localhost")) { _, msg, _, main, reply ->
+            if (main) {
+                val data = runCatching { JSONObject(msg.data ?: "") }.getOrNull()
+                if (data != null) {
+                    PlaybackService.send = { reply.postMessage(it) }
+                    val service = PlaybackService.active
+                    if (!data.has("title")) service?.stopSelf()
+                    else if (service != null) service.update(data)
+                    else if (data.optBoolean("playing")) {
+                        val intent = android.content.Intent(this, PlaybackService::class.java).putExtra("data", data.toString())
+                        runCatching { androidx.core.content.ContextCompat.startForegroundService(this, intent) }
+                    }
+                }
+            }
+        }
         WebViewCompat.addWebMessageListener(
             webView, "AccountBrowser", setOf("http://tauri.localhost", "https://tauri.localhost")
         ) { _, message, _, mainFrame, reply ->
             if (mainFrame && site == null) {
-                val path = when (message.data) {
+                val request = message.data.orEmpty()
+                val automatic = request == "refresh"
+                if (!automatic) backgroundReader?.dismiss()
+                if (automatic && (backgroundReader != null || !hasWindowFocus())) return@addWebMessageListener
+                val path = when (request) {
                     "likes" -> "you/likes"
                     "playlists" -> "you/sets"
                     "settings" -> "settings"
-                    else -> "you/library"
+                    else -> if (request.matches(Regex("[a-zA-Z0-9_-]+/(sets/)?[a-zA-Z0-9_-]+"))) request else "you/library"
                 }
-                showSite(path) { result -> reply.postMessage(result) }
+                showSite(path, automatic) { result -> reply.postMessage(result) }
             }
         }
     }
 
-    private fun showSite(path: String, onLibrary: (String) -> Unit) {
+    private fun showSite(path: String, automatic: Boolean, onLibrary: (String) -> Unit) {
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
-        site = dialog
+        if (automatic) {
+            backgroundReader = dialog
+            val window = dialog.window!!
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.attributes = window.attributes.apply { alpha = 0f; windowAnimations = 0 }
+        } else site = dialog
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(28, 30, 34))
@@ -112,13 +151,17 @@ class MainActivity : TauriActivity() {
         }
         dialog.setContentView(root)
         dialog.setOnDismissListener {
-            site = null
+            if (automatic) backgroundReader = null else site = null
+            if (!sync) onLibrary("{\"closed\":true}")
             root.removeView(browser)
             browser.destroy()
         }
         dialog.show()
+        if (automatic) browser.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 30000)
         browser.loadUrl("https://m.soundcloud.com/$path")
-        if (sync) LibraryReader(browser, dialog, hint, library, onLibrary).start()
+        if (sync) LibraryReader(browser, dialog, hint, library) { result ->
+            onLibrary(JSONObject(result).put("automatic", automatic).toString())
+        }.start()
     }
 }
 

@@ -50,26 +50,51 @@ export function setupAndroid({ enter, leave, error, guestMode, notify }) {
   guest.onclick = () => enter({ id:"local", username:"На устройстве", publicOnly:true });
   $(".login-side").append(guest);
 
+  let lastCheck = 0;
+  function refresh(force = false) {
+    if (!window.AccountBrowser || !localStorage.getItem(key) || login.disabled || document.hidden) return;
+    if (!force && Date.now() - lastCheck < 30000) return;
+    lastCheck = Date.now();
+    window.AccountBrowser.postMessage("refresh");
+  }
+  document.addEventListener("visibilitychange", () => refresh());
+  window.addEventListener("online", () => refresh(true));
+  setInterval(refresh, 300000);
+  setTimeout(refresh, 3000);
   if (window.AccountBrowser) window.AccountBrowser.onmessage = async e => {
-    if (login.disabled) return;
+    const payload = JSON.parse(e.data);
+    if (payload.closed) { refresh(true); return; }
+    const automatic = payload.automatic;
+    if (login.disabled || (automatic && !localStorage.getItem(key))) return;
+    const previous = JSON.parse(localStorage.getItem(key) || "null");
+    if (automatic && previous?.username !== payload.name) return;
+    const fingerprint = JSON.stringify([payload.likes,payload.playlists]);
+    if (automatic && previous?.fingerprint === fingerprint) return;
     const refreshing = $("#login").hidden;
     error("");
     login.disabled = guest.disabled = true;
     label.textContent = "Загружаем библиотеку…";
-    if (refreshing) notify(label.textContent);
+    if (refreshing && !automatic) notify(label.textContent);
     try {
-      const { name, avatar, likes, playlists } = JSON.parse(e.data);
+      const { name, avatar, likes, playlists } = payload;
       const [songs, sets] = await Promise.all([resolveItems(likes,"track"),resolveItems(playlists,"playlist")]);
       if (refreshing && !$("#login").hidden) return;
       const profile = { id:"website:" + name, username:name, avatar_url:avatar, publicOnly:true,
         website:true, songs, sets, likes_count:songs.length };
+      const omitted = likes.length + playlists.length - songs.length - sets.length;
+      if (automatic && omitted) return;
+      if (!omitted) profile.fingerprint = fingerprint;
       localStorage.setItem(key, JSON.stringify(profile));
+      if (automatic) {
+        window.dispatchEvent(new CustomEvent("library-refresh",{detail:profile}));
+        return;
+      }
       history.replaceState(null, "", "#/likes");
       enter(profile);
       const skipped = likes.length + playlists.length - songs.length - sets.length;
       notify(skipped > 0 ? "Недоступно записей: " + skipped : "Библиотека обновлена");
     } catch (e) {
-      (refreshing ? notify : error)(explain(typeof e === "string" ? e : "network"));
+      if (!automatic) (refreshing ? notify : error)(explain(typeof e === "string" ? e : "network"));
     } finally {
       login.disabled = guest.disabled = false;
       label.textContent = "Войти на SoundCloud";
@@ -80,4 +105,28 @@ export function setupAndroid({ enter, leave, error, guestMode, notify }) {
     if (saved?.id && saved.website && Array.isArray(saved.songs) && Array.isArray(saved.sets)) return saved;
   } catch { forgetProfile(); }
   return null;
+}
+
+export function bindPlayback(player) {
+  const bridge = window.NowPlaying;
+  if (!bridge) return;
+  const report = () => {
+    const t = player.current;
+    bridge.postMessage(JSON.stringify(t ? {
+      title:t.title, artist:t.user?.username, playing:player.playing,
+      position:Math.round(player.time*1000), duration:Math.round(player.duration*1000)
+    } : {}));
+  };
+  bridge.onmessage = ({data}) => {
+    if (data === "play" && !player.playing) player.toggle();
+    if (data === "pause") player.pause();
+    if (data === "next") player.next();
+    if (data === "prev") player.prev();
+    if (data.startsWith("seek:")) player.setTime(Number(data.slice(5))/1000);
+  };
+  for (const event of ["state","track","seek"]) player.addEventListener(event,report);
+  let last = 0;
+  player.addEventListener("time", () => {
+    if (player.playing && Date.now()-last > 3000) { last=Date.now(); report(); }
+  });
 }
