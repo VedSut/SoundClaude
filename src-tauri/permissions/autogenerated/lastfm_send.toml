@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lastfm-send"
+description = "Enables the lastfm_send command without any pre-configured scope."
+commands.allow = ["lastfm_send"]
+
+[[permission]]
+identifier = "deny-lastfm-send"
+description = "Denies the lastfm_send command without any pre-configured scope."
+commands.deny = ["lastfm_send"]

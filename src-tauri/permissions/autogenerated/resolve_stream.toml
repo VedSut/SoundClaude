@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resolve-stream"
+description = "Enables the resolve_stream command without any pre-configured scope."
+commands.allow = ["resolve_stream"]
+
+[[permission]]
+identifier = "deny-resolve-stream"
+description = "Denies the resolve_stream command without any pre-configured scope."
+commands.deny = ["resolve_stream"]

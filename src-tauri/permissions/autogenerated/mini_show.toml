@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mini-show"
+description = "Enables the mini_show command without any pre-configured scope."
+commands.allow = ["mini_show"]
+
+[[permission]]
+identifier = "deny-mini-show"
+description = "Denies the mini_show command without any pre-configured scope."
+commands.deny = ["mini_show"]

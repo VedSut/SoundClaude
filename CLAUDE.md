@@ -123,6 +123,12 @@
 - **Папки** — `folders.js`, `folders.json`, локально. **Забытые** — `#/likes?f=old`, по `stats.recent(60)`.
 - **Диджейский переход** — `dj.js` (`sc.dj`, по умолчанию выкл.): темп начала и конца трека через `track_audio`, переход только при уверенном темпе и разнице до 8 %.
 
+## Безопасность
+- Команды Tauri перечислены в `src-tauri/build.rs` и выданы окнам по отдельности (`capabilities/`: default = главное, mini, overlay). Новая команда — в список и в capability того окна, которое её зовёт, иначе «not allowed».
+- `api_send` пускает только лайк и подписку (`allowed_action` в `api.rs`). `opener` из страницы не разрешён: ссылки только через `open_external`.
+- `session.json` зашифрован DPAPI (`auth::seal`); старый открытый файл перешифровывается при чтении.
+- «Слушать вместе»: от других участников берётся только id трека, остальное — из SoundCloud. На сервере лимиты подключений (`JOINS` в `wrangler.toml`) и сообщений.
+
 ## Сборка и инструментарий
 - Rust stable MSVC в `~/.cargo/bin` — **не в PATH у Git Bash**, добавлять: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - MSVC 14.52 (VS 18), Node 26. WebView2 уже стоит.

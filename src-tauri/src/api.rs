@@ -19,6 +19,36 @@ pub struct Session {
     pub oauth_token: String,
 }
 
+/// session.json as it is on disk: the token encrypted for this Windows user.
+/// `oauth_token` is how versions up to 0.8.0 wrote it; read once and re-saved.
+#[derive(Serialize, Deserialize, Default)]
+struct Stored {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    sealed: String,
+    #[serde(default, skip_serializing)]
+    oauth_token: String,
+}
+
+fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+    let sealed = crate::auth::seal(&s.oauth_token).ok_or("session_seal")?;
+    store::save(path, &Stored { sealed, ..Default::default() })
+}
+
+fn load_session(path: &std::path::Path) -> Option<Session> {
+    let stored: Stored = store::load(path)?;
+    if !stored.sealed.is_empty() {
+        return crate::auth::unseal(&stored.sealed)
+            .filter(|t| !t.is_empty())
+            .map(|oauth_token| Session { oauth_token });
+    }
+    if stored.oauth_token.is_empty() {
+        return None;
+    }
+    let s = Session { oauth_token: stored.oauth_token };
+    let _ = save_session(path, &s);
+    Some(s)
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Cached {
     client_id: String,
@@ -48,8 +78,7 @@ impl Sc {
             .timeout(std::time::Duration::from_secs(25))
             .build()
             .expect("http client");
-        let session: Option<Session> =
-            store::load(&dir.join("session.json")).filter(|s: &Session| !s.oauth_token.is_empty());
+        let session = load_session(&dir.join("session.json"));
         let cached: Option<Cached> = store::load(&dir.join("client.json"));
         Self {
             dir,
@@ -68,7 +97,7 @@ impl Sc {
     pub async fn set_session(&self, s: Option<Session>) -> Result<(), String> {
         let path = self.dir.join("session.json");
         match &s {
-            Some(s) => store::save(&path, s)?,
+            Some(s) => save_session(&path, s)?,
             None => store::remove(&path),
         }
         *self.session.lock().await = s;
@@ -248,6 +277,9 @@ impl Sc {
             "DELETE" => Method::DELETE,
             _ => return Err("bad_method".into()),
         };
+        if !allowed_action(method.as_str(), path) {
+            return Err("bad_path".into());
+        }
         let url = Self::api_url(path, None)?;
         let res = self.send(method, url, body).await?;
         if res.status().is_success() {
@@ -371,6 +403,17 @@ impl Sc {
     }
 }
 
+/// Everything SoundClaude is allowed to change on the account: a like and a
+/// follow. Anything else is refused here, whatever the page asks for.
+fn allowed_action(method: &str, path: &str) -> bool {
+    let num = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["", "users", me, "track_likes", id] => matches!(method, "PUT" | "DELETE") && num(me) && num(id),
+        ["", "me", "followings", id] => matches!(method, "POST" | "DELETE") && num(id),
+        _ => false,
+    }
+}
+
 fn set_params<'a>(url: &mut url::Url, params: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let params: Vec<(&str, &str)> = params.into_iter().collect();
     let kept: Vec<(String, String)> = url
@@ -401,4 +444,33 @@ fn find_client_id(js: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_likes_and_follows() {
+        assert!(allowed_action("PUT", "/users/12/track_likes/345"));
+        assert!(allowed_action("DELETE", "/users/12/track_likes/345"));
+        assert!(allowed_action("POST", "/me/followings/9"));
+        assert!(!allowed_action("DELETE", "/tracks/345"));
+        assert!(!allowed_action("DELETE", "/playlists/1"));
+        assert!(!allowed_action("POST", "/users/12/track_likes/345"));
+        assert!(!allowed_action("PUT", "/users/12/track_likes/345/../../x"));
+        assert!(!allowed_action("PUT", "/users/12/track_likes/345?x=1"));
+        assert!(!allowed_action("DELETE", "https://api-v2.soundcloud.com/me/followings/9"));
+    }
+
+    #[test]
+    fn session_is_sealed_and_old_files_migrate() {
+        let path = std::env::temp_dir().join(format!("soundclaude-test-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{ "oauth_token": "2-1-2-plainTokenValue" }"#).unwrap();
+        assert_eq!(load_session(&path).unwrap().oauth_token, "2-1-2-plainTokenValue");
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(on_disk.contains("sealed") && !on_disk.contains("plainTokenValue"));
+        assert_eq!(load_session(&path).unwrap().oauth_token, "2-1-2-plainTokenValue");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

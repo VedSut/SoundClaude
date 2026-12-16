@@ -4,12 +4,18 @@
 
 const MAX_PEERS = 12;
 const MAX_MESSAGE = 4096;
+// messages one connection may send: a burst, then a steady rate per second
+const BURST = 40, PER_SECOND = 10;
 
 export default {
   async fetch(request, env) {
     const m = new URL(request.url).pathname.match(/^\/room\/([A-Z2-9]{8})$/);
     if (!m) return new Response("SoundClaude listen-together server");
     if (request.headers.get("Upgrade") !== "websocket") return new Response("expected a websocket", { status: 426 });
+    if (env.JOINS) {
+      const { success } = await env.JOINS.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+      if (!success) return new Response("too many connections, try again in a minute", { status: 429 });
+    }
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(request);
   },
 };
@@ -17,6 +23,17 @@ export default {
 export class Room {
   constructor(ctx) {
     this.ctx = ctx;
+    this.buckets = new WeakMap();
+  }
+
+  allowed(ws) {
+    const now = Date.now();
+    const b = this.buckets.get(ws) || { left: BURST, at: now };
+    b.left = Math.min(BURST, b.left + ((now - b.at) / 1000) * PER_SECOND) - 1;
+    b.at = now;
+    this.buckets.set(ws, b);
+    if (b.left < -BURST * 4) try { ws.close(1008, "too many messages"); } catch {}
+    return b.left >= 0;
   }
 
   async fetch() {
@@ -37,6 +54,7 @@ export class Room {
   }
 
   async webSocketMessage(ws, raw) {
+    if (!this.allowed(ws)) return;
     if (typeof raw !== "string" || raw.length > MAX_MESSAGE) return;
     let m;
     try { m = JSON.parse(raw); } catch { return; }

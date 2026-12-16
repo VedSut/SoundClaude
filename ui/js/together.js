@@ -2,7 +2,7 @@
 // Only "which track, playing or not, what second" goes through the server (see
 // cloudflare/worker.js); everybody streams the music from SoundCloud themselves.
 
-import { esc, tid } from "./api.js";
+import { esc, get, tid } from "./api.js";
 import { slim } from "./resume.js";
 
 // The server's address lives in the repository, so it can change without a new release.
@@ -31,15 +31,15 @@ const WHY = {
   failed: "Не получилось подключиться к комнате. Проверьте интернет и код.",
 };
 
-function clean(t) {
-  if (!t || !/^\d+$/.test(String(t.id)) || typeof t.title !== "string") return null;
-  const s = slim(t);
-  const img = (u) => (typeof u === "string" && /^https:\/\/[a-z0-9.-]+\.sndcdn\.com\//.test(u) ? u : null);
-  s.artwork_url = img(s.artwork_url);
-  s.waveform_url = img(s.waveform_url);
-  s.permalink_url = typeof s.permalink_url === "string" && s.permalink_url.startsWith("https://soundcloud.com/") ? s.permalink_url : null;
-  if (s.user) s.user = { id: /^\d+$/.test(String(s.user.id)) ? s.user.id : null, username: String(s.user.username || ""), avatar_url: img(s.user.avatar_url) };
-  return s;
+/** The track another person named. Only its id is taken from them: the title,
+    the author and the rest come from SoundCloud, so nobody in the room can put
+    their own text into our player, Discord status or scrobbles. */
+async function fetchTrack(sent) {
+  const id = String(sent?.id ?? "");
+  if (!/^\d{1,20}$/.test(id)) return null;
+  if (player.current && tid(player.current) === id) return player.current;
+  const t = await get(`/tracks/${id}`).catch(() => null);
+  return t && String(t.id) === id && t.title && t.sharing !== "private" ? slim(t) : null;
 }
 
 function share() {
@@ -64,8 +64,10 @@ async function apply() {
     while (incoming && ws) {
       const m = incoming;
       incoming = null;
-      const track = clean(m.track);
-      if (!track || !isFinite(m.pos) || !isFinite(m.at)) continue;
+      if (!isFinite(m.pos) || !isFinite(m.at)) continue;
+      const track = await fetchTrack(m.track);
+      if (incoming || !ws) continue;
+      if (!track) { say("Этот трек у вас не включается"); continue; }
       if (!player.current || tid(player.current) !== tid(track)) {
         player.playList([track], 0);
         for (let i = 0; i < 60 && ws && !incoming && (player.loading || !player.attached); i++) await wait(250);
@@ -127,7 +129,14 @@ async function connect(room, asHost) {
 }
 
 function sync() {
-  document.querySelectorAll(".together-btn").forEach((b) => b.setAttribute("aria-pressed", !!ws));
+  document.querySelectorAll(".together-btn").forEach((b) => {
+    b.setAttribute("aria-pressed", !!ws);
+    const n = ws ? peers : 0, badge = b.querySelector(".tg-count");
+    badge.hidden = !n;
+    badge.textContent = n || "";
+    b.title = n ? `Слушать вместе. Участников: ${n}` : "Слушать вместе";
+    b.setAttribute("aria-label", b.title);
+  });
   show();
 }
 

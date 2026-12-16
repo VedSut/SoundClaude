@@ -432,6 +432,41 @@ fn decrypt_cookie(value: &[u8], key: &[u8], hashed_host: bool) -> Option<String>
     }
 }
 
+/// Encrypts text so that only this Windows user can read it back.
+pub fn seal(text: &str) -> Option<String> {
+    use base64::Engine as _;
+    Some(base64::engine::general_purpose::STANDARD.encode(dpapi_protect(text.as_bytes())?))
+}
+
+pub fn unseal(sealed: &str) -> Option<String> {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::STANDARD.decode(sealed).ok()?;
+    String::from_utf8(dpapi_unprotect(&raw)?).ok()
+}
+
+#[cfg(windows)]
+fn dpapi_protect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // 1 = CRYPTPROTECT_UI_FORBIDDEN
+    let ok = unsafe {
+        CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 1, &mut output)
+    };
+    if ok == 0 || output.pbData.is_null() {
+        return None;
+    }
+    let out = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    unsafe { LocalFree(output.pbData as _) };
+    Some(out)
+}
+
+#[cfg(not(windows))]
+fn dpapi_protect(_data: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
 #[cfg(windows)]
 fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::Foundation::LocalFree;
