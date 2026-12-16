@@ -937,12 +937,19 @@ window.__TAURI__?.event.listen("update-progress", ({ payload }) => {
 });
 function syncUpdatePill() {
   const b = $(".upd-pill");
-  b.hidden = !update.info;
-  b.disabled = !!update.busy;
-  $("span", b).textContent = update.busy ? "Скачиваю…" : "Обновить";
-  if (update.info) b.title = `Установить SoundClaude ${update.info.version}. Приложение перезапустится само.`;
+  b.classList.toggle("idle", !update.info);
+  b.disabled = !!(update.busy || update.checking);
+  $("span", b).textContent = update.busy ? "Скачиваю…" : update.checking ? "Проверяю…" : update.info ? "Обновить" : "Проверить обновления";
+  b.title = update.info ? `Установить SoundClaude ${update.info.version}. Приложение перезапустится само.` : "";
 }
-$(".upd-pill").addEventListener("click", () => { if (update.info && !update.busy) installUpdate(); });
+$(".upd-pill").addEventListener("click", async () => {
+  if (update.busy || update.checking) return;
+  if (update.info) return installUpdate();
+  update.checking = true; syncUpdatePill();
+  await checkUpdate(true);
+  update.checking = false; syncUpdatePill();
+  if (!update.error) toast(update.info ? `Вышла версия ${update.info.version}. Нажмите «Обновить».` : "У вас последняя версия");
+});
 setInterval(() => { if (!update.busy) checkUpdate(false, true); }, 3 * 3600e3);
 async function checkUpdate(manual, quiet = false) {
   try { update.info = await invoke("check_update"); update.error = ""; syncUpdatePill(); }

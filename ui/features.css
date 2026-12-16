@@ -92,11 +92,12 @@ body.fullscreen .stage { top: 0; }
 .upd-pill { margin-left: auto; margin-right: 6px; align-self: center; display: inline-flex; align-items: center; gap: 7px;
   height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--signal); color: #fff;
   font: 600 12.5px/1 "Onest", sans-serif; cursor: pointer; -webkit-app-region: no-drag; font-variant-numeric: tabular-nums; }
-.upd-pill[hidden] { display: none; }
 .upd-pill:hover { background: var(--signal-press); }
+.upd-pill.idle { background: transparent; color: var(--muted); font-weight: 500; }
+.upd-pill.idle:hover { background: var(--hover); color: var(--ink); }
 .upd-pill:disabled { cursor: default; }
 .upd-pill svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.upd-pill:not([hidden]) + .win { margin-left: 0; }
+.upd-pill + .win { margin-left: 0; }
 
 /* ---------- A-B loop ---------- */
 .ab-btn b { font: 600 12px/1 "Onest", sans-serif; letter-spacing: .02em; }
