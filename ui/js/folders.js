@@ -15,7 +15,7 @@ export const get = (id) => list.find((f) => f.id === id);
 
 export function tabs(current) {
   const chip = (id, name) => `<a class="chip" role="tab" aria-selected="${id === current}" href="#/likes${id ? "?f=" + encodeURIComponent(id) : ""}">${esc(name)}</a>`;
-  return `<nav class="like-tabs" role="tablist">${chip("", "Все")}${chip("old", "Забытые")}${list.map((f) => chip(f.id, f.name)).join("")}
+  return `<nav class="like-tabs" role="tablist">${chip("", "Все")}${chip("old", "Забытые")}${chip("gone", "Пропали")}${list.map((f) => chip(f.id, f.name)).join("")}
     <button class="chip" type="button" data-folder-new>Новая папка</button></nav>`;
 }
 

@@ -17,7 +17,7 @@ const APP_UA: &str = concat!("SoundClaude/", env!("CARGO_PKG_VERSION"), " (deskt
 // ------------------------------------------------------------------ links
 
 /// A pasted address as a SoundCloud URL, or None if it is something else.
-fn soundcloud_url(text: &str) -> Option<url::Url> {
+pub(crate) fn soundcloud_url(text: &str) -> Option<url::Url> {
     let text = text.trim();
     let full = if text.starts_with("http://") {
         text.replacen("http://", "https://", 1)

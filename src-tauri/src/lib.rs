@@ -1,7 +1,9 @@
 mod api;
 mod auth;
 mod discord;
+mod duck;
 mod extras;
+mod linkcard;
 mod offline;
 mod overlay;
 mod store;
@@ -352,7 +354,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
-        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
+        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "likes-seen" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }
@@ -540,7 +542,7 @@ pub fn run() {
         // Closing hides to the tray; with that off, closing any window quits.
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
-                if w.label() == "overlay" {
+                if w.label() == "overlay" || w.label() == "link" {
                     return;
                 }
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
@@ -592,6 +594,11 @@ pub fn run() {
             offline::offline_remove,
             overlay::overlay_show,
             overlay::overlay_get,
+            linkcard::link_watch,
+            linkcard::link_show,
+            linkcard::link_get,
+            linkcard::link_act,
+            duck::duck_set,
             extras::resolve_link,
             extras::lyrics_search,
             extras::lastfm_status,

@@ -169,3 +169,74 @@ dialog.clip[open] { display: flex; gap: 24px; align-items: center; max-width: ca
 .tg-count[hidden] { display: none; }
 .stage-volume { margin-left: 10px; }
 @media (max-width: 1180px) { .stage-volume input { width: 64px; } }
+
+/* ---------- likes that disappeared ---------- */
+.gone-bar { display: flex; align-items: center; gap: 16px; justify-content: space-between; margin: 6px 0 16px; }
+.gone-bar p { margin: 0; color: var(--muted); font-size: 14px; max-width: 62ch; }
+.gone { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gone > li { background: var(--glass); border-radius: 18px; padding: 10px 12px; }
+.gone-row { display: flex; align-items: center; gap: 12px; }
+.gone-row img, .gone-row i { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; background: var(--line); flex: none; filter: grayscale(1); }
+.gone-row span { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.gone-row span b { color: var(--ink); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gone-row span small { color: var(--muted); font-size: 13px; }
+.gone-found:not(:empty) { margin-top: 8px; }
+.gone-note { margin: 6px 0 4px 60px; color: var(--muted); font-size: 13.5px; }
+
+/* ---------- dig ---------- */
+.dig { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; align-content: start; gap: 12px 36px; padding: 0 0 24px; }
+.dig-hint, .dig-empty { grid-column: 1 / -1; }
+.dig-card { width: clamp(230px, calc(100vh - 470px), 360px); display: grid; justify-items: center; gap: 8px; text-align: center; padding: 16px 16px 18px;
+  background: var(--glass); border-radius: 28px; touch-action: pan-y; cursor: grab; user-select: none; }
+.dig-card:active { cursor: grabbing; }
+.dig-card img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 18px; background: var(--line); pointer-events: none; }
+.dig-title { font-size: 18px; color: var(--ink); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; }
+.dig-artist { font-size: 14.5px; color: var(--muted); }
+.dig-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.dig-actions { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.dig-btn { width: 60px; height: 60px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center; background: var(--glass); color: var(--ink); transition: transform .15s ease, background-color .15s ease; }
+.dig-btn:hover { background: var(--raised); }
+.dig-btn:active { transform: scale(.94); }
+.dig-btn svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dig-btn svg .fill { fill: currentColor; stroke: none; }
+.dig-btn.dig-play { width: 72px; height: 72px; }
+.dig-btn.dig-like { background: var(--signal); color: #fff; }
+.dig-btn.dig-like:hover { background: var(--signal); filter: brightness(1.08); }
+.dig-hint { margin: 0; font-size: 13px; color: var(--muted); text-align: center; }
+.dig-empty { text-align: center; display: grid; gap: 10px; justify-items: center; padding: 60px 0; }
+.dig-empty h3 { margin: 0; color: var(--ink); font-size: 20px; }
+.dig-empty p { margin: 0; color: var(--muted); max-width: 46ch; }
+
+/* ---------- room: shared queue ---------- */
+.tg-queue { display: grid; gap: 8px; margin: 14px 0 4px; text-align: left; }
+.tg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tg-head b { color: var(--ink); font-size: 14.5px; }
+.tg-queue .chip[aria-pressed="true"] { background: var(--signal); color: #fff; }
+.tg-queue ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+.tg-queue li { display: flex; align-items: center; gap: 10px; }
+.tg-queue li img, .tg-queue li i { width: 38px; height: 38px; border-radius: 10px; object-fit: cover; background: var(--line); flex: none; }
+.tg-queue li span { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.tg-queue li span b, .tg-queue li span small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-queue li span b { font-size: 13.5px; color: var(--ink); }
+.tg-queue li span small { font-size: 12px; color: var(--muted); }
+.tg-queue li .chip { display: inline-flex; align-items: center; gap: 4px; }
+.tg-queue li .chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- room: reactions ---------- */
+.tg-react { position: fixed; z-index: 30; right: 26px; bottom: 148px; display: flex; gap: 2px; padding: 5px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 999px; }
+#app:has(#stage:not([hidden])) .tg-react { top: 112px; bottom: auto; right: 34px; flex-direction: column; }
+.tg-react button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: var(--ink); display: grid; place-items: center; cursor: pointer; transition: transform .15s ease, background-color .15s ease; }
+.tg-react button:hover { background: var(--glass); color: var(--signal); }
+.tg-react button:active { transform: scale(.88); }
+.tg-react svg, .tg-mark svg, .tg-pop svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.tg-react svg { width: 20px; height: 20px; }
+.dock-wave, .stage-wave-box { position: relative; }
+.tg-marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.tg-mark { position: absolute; bottom: -3px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; pointer-events: auto;
+  background: var(--raised) center / cover; box-shadow: 0 0 0 2px var(--signal); }
+.tg-mark svg { position: absolute; right: -7px; bottom: -5px; width: 13px; height: 13px; padding: 1px; border-radius: 50%; background: var(--signal); color: #fff; }
+.tg-pop { position: absolute; z-index: 4; bottom: 2px; pointer-events: none; display: flex; align-items: center; gap: 5px; padding: 4px 9px 4px 4px;
+  background: var(--signal); color: #fff; border-radius: 999px; opacity: 0; }
+.tg-pop i { width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.25) center / cover; }
+.tg-pop svg { width: 19px; height: 19px; }

@@ -44,6 +44,7 @@ export class Player extends EventTarget {
     this.volume = isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.8;
     this.muted = localStorage.getItem("sc.muted") === "1";
     this.fade = 1;              // sleep timer fade, on top of the chosen volume
+    this.duck = 1;              // steps back while someone talks, on top of both
     this.crossfade = 0;         // seconds; 0: the next track starts right at the end
     this.rate = 1;
     this.tone = { rate: 1, reverb: 0, pitch: false };
@@ -76,7 +77,7 @@ export class Player extends EventTarget {
         if (!this.attached) return;
         if (this.hold) return;
         if (this.loop?.b != null) { this.audio.currentTime = this.loop.a; this.play().catch(() => {}); return; }
-        if (this.follow) { this.emit("state"); return; }
+        if (this.follow) { this.emit("state"); this.emit("finished"); return; }
         this.next(true);
       });
       on("error", () => { if (this.current && this.attached) this.lost(); });
@@ -510,8 +511,14 @@ export class Player extends EventTarget {
     localStorage.setItem("sc.muted", this.muted ? "1" : "0");
   }
 
-  applyVolume() { this.engine.setMaster(this.muted ? 0 : Math.max(0, Math.min(1, this.volume * this.fade))); }
+  applyVolume(smooth) { this.engine.setMaster(this.muted ? 0 : Math.max(0, Math.min(1, this.volume * this.fade * this.duck)), smooth); }
   setFade(k) { this.fade = k; this.applyVolume(); }
+  setDuck(on) {
+    const k = on ? 0.25 : 1;
+    if (k === this.duck) return;
+    this.duck = k;
+    this.applyVolume(on ? 0.12 : 0.5);
+  }
 
   toggleMute() {
     this.muted = !this.muted;

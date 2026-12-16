@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="features.css">
+  <script src="js/theme.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent !important; user-select: none; }
+    body::before, body::after { display: none !important; }
+    .card { position: absolute; inset: 6px; display: grid; gap: 12px; align-content: center; padding: 12px;
+      border-radius: 20px; background: var(--raised); border: 1px solid var(--line); color: var(--ink);
+      opacity: 0; transform: translateY(14px); transition: opacity .22s ease, transform .32s cubic-bezier(.16,1,.3,1); }
+    .card.on { opacity: 1; transform: none; }
+    .top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .top img { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: var(--line); flex: none; }
+    .top img:not([src]) { visibility: hidden; }
+    .txt { min-width: 0; display: grid; gap: 3px; flex: 1; }
+    .txt b, .txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .txt b { font: 600 14px/1.3 "Onest", sans-serif; }
+    .txt span { font: 400 12.5px/1.3 "Onest", sans-serif; color: var(--muted); }
+    button { border: 0; cursor: pointer; font: 600 13px/1 "Onest", sans-serif; border-radius: 999px; color: var(--ink); background: var(--glass); }
+    .row { display: flex; gap: 8px; }
+    .row button { height: 36px; padding: 0 14px; }
+    .row button:hover, .x:hover { background: var(--line); }
+    .row .main { background: var(--signal); color: #fff; flex: 1; }
+    .row .main:hover { background: var(--signal); filter: brightness(1.08); }
+    .row button:disabled { opacity: .5; cursor: default; }
+    .x { width: 28px; height: 28px; align-self: start; flex: none; display: grid; place-items: center; background: transparent; }
+    .x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <img alt="">
+      <div class="txt"><b></b><span></span></div>
+      <button class="x" type="button" data-link="close" aria-label="Закрыть"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+    </div>
+    <div class="row">
+      <button class="main" type="button" data-link="play">Включить</button>
+      <button type="button" data-link="queue">В очередь</button>
+      <button type="button" data-link="like">Лайк</button>
+    </div>
+  </div>
+  <script type="module" src="js/link.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@
 
 import { esc, get, tid } from "./api.js";
 import { slim } from "./resume.js";
+import * as plus from "./roomplus.js";
 
 // The server's address lives in the repository, so it can change without a new release.
 const CONFIG = "https://raw.githubusercontent.com/VedSut/SoundClaude/main/together.json";
@@ -12,6 +13,13 @@ const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 let player, say, dialog = null;
 let ws = null, code = "", peers = 0, host = false, offset = 0, pingTimer = 0;
 let applying = false, incoming = null, sendTimer = 0;
+
+const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+// while the room has a queue, the server says what comes next, for the host too
+const follow = () => { player.follow = !!ws && ((!host && peers > 1) || plus.queued() > 0); };
+
+export const inRoom = () => !!ws && plus.ready();
+export const addToRoom = (t) => plus.add(t);
 
 async function server() {
   let url = localStorage.getItem("sc.togetherServer") || "";
@@ -92,6 +100,7 @@ function leave(message) {
   const was = ws;
   ws = null; code = ""; peers = 0; incoming = null;
   clearInterval(pingTimer);
+  plus.reset();
   player.follow = false;
   was?.close();
   if (message) say(message);
@@ -105,7 +114,7 @@ async function connect(room, asHost) {
   show("Подключаюсь…");
   const sock = new WebSocket(`${base}/room/${room}`);
   ws = sock; code = room; host = asHost;
-  player.follow = !asHost;
+  follow();
   const ping = () => sock.readyState === 1 && sock.send(JSON.stringify({ t: "ping", c: Date.now() }));
   sock.onopen = () => {
     ping();
@@ -121,9 +130,10 @@ async function connect(room, asHost) {
     else if (m.t === "peers") {
       if (peers && m.n > peers) say("К вам присоединились");
       peers = m.n;
-      player.follow = !host && peers > 1;
+      follow();
       sync();
     } else if (m.t === "state") { incoming = m; apply(); }
+    else if (plus.message(m)) follow();
   };
   sock.onclose = () => { if (ws === sock) leave(peers ? "Связь с комнатой пропала" : WHY.failed); };
 }
@@ -148,6 +158,7 @@ function show(message = "") {
       <button class="tg-code" type="button" data-copy title="Скопировать">${esc(code)}</button>
       <p class="tg-note" role="status">${peers > 1 ? `Слушают: ${peers}` : "Пока вы здесь одни"}</p>
       <p class="tg-note">Включайте, ставьте на паузу и перематывайте как обычно, у остальных будет то же самое.</p>
+      ${plus.html()}
       <div class="ask-actions"><button class="btn btn-ghost" type="button" data-leave>Выйти из комнаты</button><button class="btn btn-signal" value="">Готово</button></div>`;
   } else {
     box.innerHTML = `<p>Вы с другом слышите один и тот же трек на одной секунде. У друга тоже должен быть SoundClaude.</p>
@@ -175,7 +186,8 @@ export function open() {
     } else if (e.target.closest("[data-join]")) {
       const v = d.querySelector(".tg-join input").value.trim().toUpperCase();
       if (/^[A-Z2-9]{8}$/.test(v)) connect(v, false); else show("В коде восемь букв и цифр.");
-    } else if (e.target.closest("[data-leave]")) leave("Вы вышли из комнаты");
+    } else if (plus.click(e)) e.preventDefault();
+    else if (e.target.closest("[data-leave]")) leave("Вы вышли из комнаты");
     else if (e.target.closest("[data-copy]")) navigator.clipboard.writeText(code).then(() => say("Код скопирован"), () => {});
   });
   document.querySelector("#app").append(d);
@@ -183,8 +195,12 @@ export function open() {
   d.showModal();
 }
 
-export function init(p, toast) {
+export function init(p, toast, user) {
   player = p; say = toast;
+  plus.init(p, toast, send, user, () => { if (ws?.readyState === 1) show(); });
+  player.addEventListener("finished", () => {
+    if (ws && plus.queued() && player.current) send({ t: "ended", id: tid(player.current) });
+  });
   let playing = false;
   player.addEventListener("track", (e) => {
     if (!e.detail) { if (ws) leave(); return; }

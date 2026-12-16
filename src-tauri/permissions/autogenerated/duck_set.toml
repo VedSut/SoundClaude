@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duck-set"
+description = "Enables the duck_set command without any pre-configured scope."
+commands.allow = ["duck_set"]
+
+[[permission]]
+identifier = "deny-duck-set"
+description = "Denies the duck_set command without any pre-configured scope."
+commands.deny = ["duck_set"]

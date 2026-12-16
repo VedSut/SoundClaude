@@ -119,7 +119,7 @@ export class Engine {
     this.pre.gain.setTargetAtTime(fromDb(-boost * 0.7), this.ctx.currentTime, 0.03);
   }
 
-  setMaster(v) { this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.015); }
+  setMaster(v, smooth = 0.015) { this.master.gain.setTargetAtTime(v, this.ctx.currentTime, smooth); }
 
   /** The audio thread stops while nothing plays. */
   wake() { clearTimeout(this.nap); if (this.ctx.state !== "running") this.ctx.resume().catch(() => {}); }

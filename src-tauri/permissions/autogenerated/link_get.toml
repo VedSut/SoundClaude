@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-link-get"
+description = "Enables the link_get command without any pre-configured scope."
+commands.allow = ["link_get"]
+
+[[permission]]
+identifier = "deny-link-get"
+description = "Denies the link_get command without any pre-configured scope."
+commands.deny = ["link_get"]
