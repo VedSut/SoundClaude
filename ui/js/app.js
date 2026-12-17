@@ -30,6 +30,7 @@ import * as clip from "./clip.js";
 import * as together from "./together.js";
 import * as rescue from "./rescue.js";
 import * as dig from "./dig.js";
+import * as phone from "./phone.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -296,6 +297,30 @@ async function act(fn) {
   catch (e) { toast(explain(e)); return false; }
 }
 
+async function addToPlaylist(t) {
+  const msg = await lists.addDialog(t, async () => { const a = await accountLists(); return [...a.mine, ...a.saved].filter((p) => p.kind !== "system-playlist"); },
+    async (id) => (await loadPlaylist(id)).tracks);
+  // the page behind the dialog may be showing the very list that has changed
+  const r = parseRoute();
+  if (msg && (r.name === "playlists" || (r.name === "playlist" && lists.isLocal(r.arg)))) navigate();
+  return msg;
+}
+
+/** The account's playlists and albums, and the ones it has saved. */
+async function accountLists() {
+  const all = (key, path) => cached(key, async () => {
+    let p = await page(path, { linked_partitioning: "1", limit: "50" });
+    const items = [...p.items];
+    for (let n = 0; n < 5 && p.next; n++) { p = await page(p.next); items.push(...p.items); }
+    return items.map(playlistOf).filter(Boolean);
+  });
+  const [own, lib] = await Promise.allSettled([all("own", `/users/${state.me.id}/playlists_without_albums`), all("library", "/me/library/all")]);
+  if (own.status === "rejected" && lib.status === "rejected") throw own.reason;
+  const seen = new Set(), fresh = (p) => !seen.has(pid(p)) && seen.add(pid(p));
+  const list = [...(own.value || []), ...(lib.value || []).filter((p) => p.user?.id === state.me.id)].filter(fresh);
+  return { mine: list, saved: (lib.value || []).filter(fresh), partly: own.status === "rejected" || lib.status === "rejected" };
+}
+
 function trackMenu(t, at) {
   const can = playable(t), link = t.permalink_url;
   const inList = state.ownList && parseRoute().name === "playlist" && parseRoute().arg === state.ownList ? state.ownList : null;
@@ -303,7 +328,7 @@ function trackMenu(t, at) {
     can && { label: "Играть следующим", run: () => { if (player.current) toast("Сыграет следующим"); player.playNext(t); } },
     can && { label: "В конец очереди", run: () => { if (player.current) toast("Добавлено в очередь"); player.enqueue(t); } },
     can && together.inRoom() && { label: "В очередь комнаты", run: () => together.addToRoom(t) },
-    can && { label: "Добавить в плейлист", run: () => act(() => lists.addDialog(t)) },
+    can && { label: "Добавить в плейлист", run: () => act(() => addToPlaylist(t)) },
     inList && { label: "Убрать из этого плейлиста", run: () => act(async () => {
       await lists.removeFrom(inList, t); navigate(); return "Убрано из плейлиста";
     }) },
@@ -724,22 +749,19 @@ async function renderPlaylists(r, token) {
     return `Создан плейлист «${name}»`;
   }));
   const local = await lists.own();
-  const [own, lib, mix] = await Promise.allSettled([
-    cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
-    cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
-    mixed(),
-  ]);
   if (token !== routeToken) return;
-  if (!local.length && own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
-  const mine = own.status === "fulfilled" ? own.value.items.map(playlistOf).filter(Boolean) : [];
-  const mineIds = new Set(mine.map(pid));
-  const saved = (lib.status === "fulfilled" ? lib.value.items : []).map(playlistOf)
-    .filter((p) => p && !mineIds.has(pid(p)) && p.user?.id !== state.me.id);
+  // the lists kept here are shown at once, whatever the network does
+  if (local.length) $("#pl-grid").innerHTML = `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(local)}</div>${skeleton(2)}`;
+  const [acc, mix] = await Promise.allSettled([accountLists(), mixed()]);
+  if (token !== routeToken) return;
+  if (!local.length && acc.status === "rejected") { $("#pl-grid").innerHTML = failState(acc.reason); return; }
+  const { mine, saved, partly } = acc.value || { mine: [], saved: [], partly: true };
   $("#pl-grid").innerHTML = !local.length && !mine.length && !saved.length
     ? emptyState("Своих плейлистов пока нет", "Создайте первый кнопкой выше или поставьте лайк чужому на SoundCloud, и он появится здесь. А пока послушайте миксы, которые SoundCloud собрал для вас.")
     : (local.length ? `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(local)}</div>` : "") +
       (mine.length ? `<h2 class="section-title${local.length ? "" : " first"}">Ваши на SoundCloud</h2><div class="shelf">${plCards(mine)}</div>` : "") +
-      (saved.length ? `<h2 class="section-title${local.length || mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "");
+      (saved.length ? `<h2 class="section-title${local.length || mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "") +
+      (partly ? `<p class="tool-note">Часть плейлистов с SoundCloud не загрузилась. Проверьте интернет и откройте раздел ещё раз.</p>` : "");
   if (mix.status === "fulfilled") {
     const keep = ["your-moods", "made-for-you", "artist-stations", "personalized-albums"];
     $("#pl-mixes").innerHTML = shelves((mix.value?.collection || []).filter((s) => keep.includes(selectionKey(s))));
@@ -1049,6 +1071,8 @@ function renderSettings() {
           <button class="btn btn-ghost" type="button" data-open="${esc(me.permalink_url || "https://soundcloud.com")}">Профиль на SoundCloud</button>
           <button class="btn btn-ink" type="button" id="logout">Выйти</button>
         </div>
+        <div class="set-row"><div class="set-text"><b>Телефон</b><span>Войти в SoundClaude на Android по QR-коду, без пароля. Плейлисты, папки и статистика перейдут вместе с вами.</span></div>
+          <button class="btn btn-ghost" type="button" id="phone-connect">Подключить телефон</button></div>
       </section>
       <section class="set-group">
         <h2>Запуск</h2>
@@ -1191,6 +1215,7 @@ function renderSettings() {
       b.textContent = update.info ? "Обновить" : "Проверить";
       return;
     }
+    if (e.target.closest("#phone-connect")) return void phone.connect(false);
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
   });
 }
@@ -1879,6 +1904,13 @@ loginBtn.addEventListener("click", async () => {
     showLoginError(explain(e));
     if (e === "cookie_unreadable" || e === "cookies_locked") showTokenForm(true);
   }
+});
+$("#phone-login").addEventListener("click", async () => {
+  showLoginError("");
+  const me = await phone.connect(true);
+  if (!me) return;
+  if (!calm()) await sweep(loginWave, 650);
+  signedIn(me);
 });
 $("#login-cancel").addEventListener("click", () => invoke("cancel_login"));
 

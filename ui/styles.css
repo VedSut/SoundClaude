@@ -79,6 +79,8 @@ button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 svg { display: block; }
 [hidden] { display: none !important; }
+/* a playlist without a cover: a plain tile, not the broken-picture sign */
+img[src=""], img:not([src]) { content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E"); }
 :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 6px; }
 img { display: block; }
 
@@ -411,7 +413,8 @@ body.paused .eq i { animation-play-state: paused; }
 }
 .login-side { padding-top: 10px; max-width: 30em; }
 .login-lead { margin: 0 0 26px; font-size: 17px; color: var(--text); }
-.login-actions { min-height: 52px; display: flex; align-items: center; }
+.login-actions { min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.login-actions > #login-btn[hidden] ~ #phone-login { display: none; }
 .login-wait { display: flex; align-items: center; gap: 14px; font-weight: 500; }
 .pulse { display: flex; align-items: center; gap: 3px; height: 24px; }
 .pulse i { width: 4px; height: 100%; border-radius: 2px; background: var(--signal); animation: eq .7s var(--ease-io) infinite alternate; }
@@ -683,6 +686,7 @@ body.calm *, body.calm *::before, body.calm *::after { animation-duration: .01ms
 .dlg-plus svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .dlg-list b { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dlg-list small { color: var(--muted); }
+.dlg-remote p { margin: 14px 10px 8px; font-size: 13px; line-height: 1.45; }
 
 /* ---------- Comments on the stage wave ---------- */
 .stage-wave-box { position: relative; padding-bottom: 30px; }

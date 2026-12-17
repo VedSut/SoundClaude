@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pair-allow"
+description = "Enables the pair_allow command without any pre-configured scope."
+commands.allow = ["pair_allow"]
+
+[[permission]]
+identifier = "deny-pair-allow"
+description = "Denies the pair_allow command without any pre-configured scope."
+commands.deny = ["pair_allow"]

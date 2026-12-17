@@ -9,7 +9,7 @@ import { slim } from "./resume.js";
 
 // ---------------------------------------------------------------- dialogs
 /** Small modal. Resolves to the form data, or null if it was dismissed. */
-export function ask({ head, text, body = "", ok, danger }) {
+export function ask({ head, text, body = "", ok, danger, opened }) {
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.className = "dlg";
@@ -28,12 +28,15 @@ export function ask({ head, text, body = "", ok, danger }) {
     d.addEventListener("keydown", (e) => e.stopPropagation());      // typing must not drive the player
     d.addEventListener("close", () => { d.remove(); resolve(out); });
     d.showModal();
+    opened?.(d);
   });
 }
 
 // ---------------------------------------------------------------- playlists
 let mine = null;
-const loaded = invoke("data_load", { name: "playlists" }).catch(() => null).then((d) => { mine = Array.isArray(d) ? d : []; });
+const loaded = invoke("data_load", { name: "playlists" })
+  .catch(() => new Promise((r) => setTimeout(r, 400)).then(() => invoke("data_load", { name: "playlists" })))
+  .catch(() => null).then((d) => { mine = Array.isArray(d) ? d.filter((l) => l?.id && Array.isArray(l.tracks)) : []; });
 const save = () => invoke("data_save", { name: "playlists", value: mine });
 export const isLocal = (id) => String(id).startsWith("local-");
 const find = (id) => { const l = mine.find((x) => x.id === id); if (!l) throw "http_404"; return l; };
@@ -45,11 +48,26 @@ const view = (l) => {
     duration: l.tracks.reduce((s, t) => s + (t.duration || 0), 0), tracks: l.tracks };
 };
 export async function own() { await loaded; return mine.map(view); }
-export async function open(id) { await loaded; return view(find(id)); }
-export async function create(title, tracks = []) {
+/** For the phone: the lists as they are kept, and lists from there. */
+export async function raw() { await loaded; return mine; }
+export async function merge(other) {
   await loaded;
-  mine.unshift({ id: "local-" + Date.now().toString(36), title, tracks: tracks.map(slim) });
+  for (const p of Array.isArray(other) ? other : []) {
+    if (!isLocal(p?.id) || !Array.isArray(p.tracks)) continue;
+    const l = mine.find((x) => x.id === p.id), tracks = p.tracks.filter((t) => t?.id).map(slim);
+    if (!l) mine.push({ id: String(p.id), title: String(p.title || "Без названия"), tracks });
+    else l.tracks.push(...tracks.filter((t) => !l.tracks.some((x) => x.id === t.id)));
+  }
   await save();
+}
+export async function open(id) { await loaded; return view(find(id)); }
+/** `from`: the SoundCloud playlist this one is a copy of. */
+export async function create(title, tracks = [], from = "") {
+  await loaded;
+  const id = "local-" + Date.now().toString(36);
+  mine.unshift({ id, title, tracks: tracks.map(slim), ...(from && { from }) });
+  await save();
+  return id;
 }
 export async function addTo(id, t) {
   const l = find(id);
@@ -74,18 +92,39 @@ export async function askRename(old) {
   return title && title !== old ? title : null;
 }
 
-/** "Add to playlist": resolves to the message to show, or null. */
-export async function addDialog(t) {
+const pickRow = (id, p) => `<button type="button" data-pick="${esc(id)}"><img src="${esc(art(p, "t67x67"))}" alt=""><b>${esc(p.title)}</b><small>${p.track_count ?? 0}</small></button>`;
+
+/** "Add to playlist": resolves to the message to show, or null. The account's
+    playlists are listed too. They cannot be changed from here (a captcha), so
+    picking one makes a copy on this computer; later tracks go into that copy.
+    `account`: () => their list, `tracksOf`: (id) => the tracks of one. */
+export async function addDialog(t, account, tracksOf) {
   const lists = await own();
+  let remote = [];
+  const fill = async (d) => {
+    const box = d.querySelector(".dlg-remote");
+    try {
+      const copied = new Set(mine.map((l) => l.from).filter(Boolean));
+      remote = (await account()).filter((p) => !copied.has(String(p.id)));
+      box.innerHTML = remote.length ? `<p>С SoundCloud. Изменить их можно только на сайте, поэтому на этом компьютере появится копия с этим треком.</p>${remote.map((p) => pickRow("sc:" + p.id, p)).join("")}` : "";
+    } catch { box.innerHTML = "<p>Плейлисты с SoundCloud не загрузились. Проверьте интернет.</p>"; }
+  };
   const pick = await ask({ head: "Добавить в плейлист", text: t.title, body: `<div class="dlg-list">
     <button type="button" data-pick="new"><span class="dlg-plus"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></span><b>Новый плейлист</b></button>
-    ${lists.map((p) => `<button type="button" data-pick="${esc(p.id)}"><img src="${esc(art(p, "t67x67"))}" alt=""><b>${esc(p.title)}</b><small>${p.track_count ?? 0}</small></button>`).join("")}</div>` });
+    ${lists.map((p) => pickRow(p.id, p)).join("")}<div class="dlg-remote"><p>Загружаю плейлисты с SoundCloud…</p></div></div>`, opened: fill });
   if (typeof pick !== "string") return null;
   if (pick === "new") {
     const title = await askCreate();
     if (!title) return null;
     await create(title, [t]);
     return `Создан плейлист «${title}»`;
+  }
+  if (pick.startsWith("sc:")) {
+    const p = remote.find((x) => "sc:" + x.id === pick);
+    const tracks = await tracksOf(String(p.id));
+    const inside = tracks.some((x) => x.id === t.id);
+    await create(p.title, inside ? tracks : [...tracks, t], String(p.id));
+    return inside ? `Трек уже был в «${p.title}». Копия плейлиста сохранена здесь` : `Добавлено в копию «${p.title}»`;
   }
   const name = lists.find((p) => String(p.id) === pick).title;
   return (await addTo(pick, t)) ? `Добавлено в «${name}»` : `Уже есть в «${name}»`;

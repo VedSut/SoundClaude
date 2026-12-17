@@ -6,6 +6,7 @@ mod extras;
 mod linkcard;
 mod offline;
 mod overlay;
+mod pair;
 mod store;
 
 use api::{Sc, Stream};
@@ -500,6 +501,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Sc::new(dir));
+            app.manage(pair::Pair::default());
             app.manage(discord::Discord::new(app.handle().clone()));
             build_tray(app)?;
             // Asks the UI to look for new tracks of followed artists. From
@@ -563,6 +565,11 @@ pub fn run() {
             browsers,
             login,
             login_token,
+            pair::pair_start,
+            pair::pair_stop,
+            pair::pair_frame,
+            pair::pair_allow,
+            pair::pair_send,
             check_update,
             cancel_login,
             logout,

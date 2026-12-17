@@ -22,7 +22,7 @@ const follow = () => { player.follow = !!ws && ((!host && peers > 1) || plus.que
 export const inRoom = () => !!ws && plus.ready();
 export const addToRoom = (t) => plus.add(t);
 
-async function server() {
+export async function server() {
   let url = localStorage.getItem("sc.togetherServer") || "";
   if (!url) {
     try { url = (await (await fetch(CONFIG, { cache: "no-store" })).json()).url || ""; }

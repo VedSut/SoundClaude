@@ -51,6 +51,11 @@ const COMMANDS: &[&str] = &[
     "lastfm_send",
     "notify",
     "save_picture",
+    "pair_start",
+    "pair_stop",
+    "pair_frame",
+    "pair_allow",
+    "pair_send",
 ];
 
 fn main() {

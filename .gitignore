@@ -28,3 +28,13 @@ npm-debug.log*
 *.cer
 PassCert.txt
 src-tauri/target-test/
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+signing.properties

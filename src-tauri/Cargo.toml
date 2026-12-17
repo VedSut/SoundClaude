@@ -1,6 +1,6 @@
 [package]
 name = "soundclaude"
-version = "0.9.1"
+version = "0.10.0"
 description = "SoundClaude: a desktop client for SoundCloud"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -28,6 +28,12 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 winreg = "0.55"
 base64 = "0.22"
 aes-gcm = "0.10"
+# connecting a phone (pair.rs)
+p256 = { version = "0.13", features = ["ecdh"] }
+hkdf = "0.12"
+sha2 = "0.10"
+flate2 = "1"
+qrcode = { version = "0.14", default-features = false }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Pipes", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Memory"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
