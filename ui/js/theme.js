@@ -1,8 +1,8 @@
 // Runs before first paint so the window never flashes the wrong theme.
-// sc.theme: "system" (default) | "light" | "dark" | "oled" | "xmas" | "sakura" | "term"
+// sc.theme: "system" (default) | "light" | "dark" | "oled" | "xmas" | "sakura" | "term" | "cover" | "glass"
 (function () {
   var mq = matchMedia("(prefers-color-scheme: dark)");
-  var own = ["light", "dark", "oled", "xmas", "sakura", "term", "cover"];
+  var own = ["light", "dark", "oled", "xmas", "sakura", "term", "cover", "glass"];
   // colours the "cover" theme took from the artwork (found by cover.js)
   var taken = [];
   function paint(pick) {

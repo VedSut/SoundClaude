@@ -72,6 +72,14 @@ class MainActivity : TauriActivity() {
         webView.settings.mediaPlaybackRequiresUserGesture = false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         player = webView
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val glass = GlassLens(webView)
+            WebViewCompat.addWebMessageListener(webView, "GlassBridge",
+                setOf("http://tauri.localhost", "https://tauri.localhost")) { _, message, _, main, _ ->
+                if (main) runCatching { glass.apply(message.data ?: "off") }
+                    .onFailure { android.util.Log.w("SoundClaudeGlass", "Using CSS fallback", it) }
+            }
+        }
         WebViewCompat.addWebMessageListener(
             webView,
             "NowPlaying",

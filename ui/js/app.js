@@ -1129,12 +1129,12 @@ function renderSettings() {
       </section>
       <section class="set-group">
         <h2>Интерфейс</h2>
-        <div class="set-row"><div class="set-text"><b>Тема</b><span>Бетон днём и вечером чистый чёрный для OLED одна из трёх тем со своим характером или цвет от обложки играющего трека.</span></div></div>
+        <div class="set-row"><div class="set-text"><b>Тема</b><span>Выберите палитру, стеклянные панели Liquid Glass или цвета обложки трека.</span></div></div>
         <div class="themes" role="radiogroup" aria-label="Тема">${[["system", "Как в системе", "#E6E8EB", "#2A2D33", "#FF5500"],
           ["light", "Светлая", "#E6E8EB", "#FFFFFF", "#FF5500"], ["dark", "Тёмная", "#1A1C20", "#2A2D33", "#FF5500"],
           ["oled", "OLED", "#000000", "#141414", "#FF5500"],
           ["xmas", "Merry Christmas", "#0E2A20", "#1A3F30", "#D9343F"], ["sakura", "Сакура", "#F5E1E6", "#FFFAFB", "#D23F76"],
-          ["cover", "По обложке", "#1C1420", "#33213B", "#C2418F"], ["term", "Терминал", "#11151B", "#2A3441", "#F0B45A"]].map(([v, n, a, b, c]) =>
+          ["glass", "Liquid Glass", "#101827", "#576479", "#8FE8FF"], ["cover", "По обложке", "#1C1420", "#33213B", "#C2418F"], ["term", "Терминал", "#11151B", "#2A3441", "#F0B45A"]].map(([v, n, a, b, c]) =>
             `<button class="theme-card" type="button" role="radio" data-theme-pick="${v}" aria-checked="${window.scTheme?.get() === v}"><i style="--a:${a};--b:${b};--c:${c}"></i>${n}</button>`).join("")}</div>
         <div class="set-row"><div class="set-text"><b>Размер интерфейса</b><span>«Авто» делает всё крупнее на мониторах 2K и 4K.</span></div>
           <div class="seg" role="radiogroup" aria-label="Размер интерфейса">${["auto", "100", "115", "130", "150", "175"].map((v) =>
