@@ -1,6 +1,7 @@
 //! A SoundCloud link copied in another program brings up a small card with
 //! "play / to the queue / like". The clipboard is looked at only when it
-//! changes, and only a SoundCloud address ever leaves this file.
+//! changes, and only a SoundCloud address ever leaves this file. A copy that
+//! a password manager marked as private is not read.
 
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -79,7 +80,7 @@ fn read_text() -> Option<String> {
             return None;
         }
         let mut out = None;
-        let h = GetClipboardData(CF_UNICODETEXT);
+        let h = if private_copy() { std::ptr::null_mut() } else { GetClipboardData(CF_UNICODETEXT) };
         if !h.is_null() {
             let p = GlobalLock(h) as *const u16;
             if !p.is_null() {
@@ -93,6 +94,44 @@ fn read_text() -> Option<String> {
         CloseClipboard();
         out
     }
+}
+
+/// Password managers mark what they copy so that clipboard watchers leave it
+/// alone: such a copy is not read at all. Call with the clipboard open.
+#[cfg(windows)]
+unsafe fn private_copy() -> bool {
+    use windows_sys::Win32::System::DataExchange::{GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    let format = |name: &str| {
+        let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        RegisterClipboardFormatW(w.as_ptr())
+    };
+    for name in ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"] {
+        let f = format(name);
+        if f != 0 && IsClipboardFormatAvailable(f) != 0 {
+            return true;
+        }
+    }
+    // a DWORD 0 here means "keep this out of the clipboard history": a secret
+    for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+        let f = format(name);
+        if f == 0 || IsClipboardFormatAvailable(f) == 0 {
+            continue;
+        }
+        let h = GetClipboardData(f);
+        if h.is_null() {
+            return true;
+        }
+        let p = GlobalLock(h) as *const u32;
+        let zero = p.is_null() || GlobalSize(h) < 4 || p.read_unaligned() == 0;
+        if !p.is_null() {
+            GlobalUnlock(h);
+        }
+        if zero {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(not(windows))]

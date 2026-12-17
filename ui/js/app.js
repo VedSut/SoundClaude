@@ -1113,7 +1113,7 @@ function renderSettings() {
       ${lastfm.section()}
       <section class="set-group">
         <h2>Ссылки</h2>
-        ${setRow("s-clip", "Карточка для скопированной ссылки", "Скопируйте ссылку на трек в Discord, Telegram или браузере, и в углу экрана появится «Включить, В очередь, Лайк». Из буфера обмена читаются только ссылки SoundCloud.", pref.clip)}
+        ${setRow("s-clip", "Карточка для скопированной ссылки", "Скопируйте ссылку на трек в Discord, Telegram или браузере, и в углу экрана появится «Включить, В очередь, Лайк». То, что скопировано из менеджера паролей, не читается, а из остального берётся только ссылка SoundCloud.", pref.clip)}
       </section>
       <section class="set-group">
         <h2>Уведомления и скрытое</h2>
@@ -1888,14 +1888,27 @@ window.__TAURI__?.event.listen("link-act", ({ payload }) => {
 });
 
 // Music steps back while someone talks (duck.rs listens only while this is on and music plays).
-let duckOn = false;
+// A track change pauses for a moment: only a pause that lasts lets the music back up,
+// otherwise the next track would start at full volume over the voice.
+let duckOn = false, duckOff = 0;
+function duckStop() {
+  clearTimeout(duckOff); duckOff = 0;
+  player.setDuck(false);
+  if (!duckOn) return;
+  duckOn = false;
+  invoke("duck_set", { on: false }).catch(() => {});
+}
 function syncDuck() {
   if (android) return;
-  const want = pref.duck && player.playing;
-  if (!want) player.setDuck(false);
-  if (want === duckOn) return;
-  duckOn = want;
-  invoke("duck_set", { on: want }).catch(() => {});
+  if (!pref.duck) return duckStop();
+  if (player.playing) {
+    clearTimeout(duckOff); duckOff = 0;
+    if (duckOn) return;
+    duckOn = true;
+    invoke("duck_set", { on: true }).catch(() => {});
+  } else if (!duckOff) {
+    duckOff = setTimeout(() => { duckOff = 0; if (!(pref.duck && player.playing)) duckStop(); }, 2500);
+  }
 }
 player.addEventListener("state", syncDuck);
 window.__TAURI__?.event.listen("duck", ({ payload }) => player.setDuck(!!payload && duckOn));

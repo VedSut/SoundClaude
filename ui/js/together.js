@@ -13,6 +13,7 @@ const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 let player, say, dialog = null;
 let ws = null, code = "", peers = 0, host = false, offset = 0, syncedClock = false, clockWaiters = [], pingTimer = 0;
 let applying = false, incoming = null, sendTimer = 0, knownPlaying = false;
+let last = null;           // the room's latest state, to catch up after the sleep timer
 
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 // while the room has a queue, the server says what comes next, for the host too
@@ -83,7 +84,8 @@ async function apply() {
       if (!isFinite(m.pos) || !isFinite(m.at)) continue;
       const track = await fetchTrack(m.track);
       if (incoming || !ws) continue;
-      if (!track) { say("Этот трек у вас не включается"); continue; }
+      if (player.asleep) continue;
+      if (!track) { cant(m); continue; }
       const dur = (track.duration || 0) / 1000;
       let at = where(m);
       // Stale room state past the track's end must not seek to duration - 0.25s and die at once.
@@ -101,8 +103,8 @@ async function apply() {
           continue;
         }
         await player.playIndex(0, { at });
-        if (incoming || !ws) continue;
-        if (!player.attached) { say("Этот трек у вас не включается"); continue; }
+        if (incoming || !ws || player.asleep) continue;
+        if (!player.attached) { cant(m); continue; }
       } else {
         if (Math.abs(player.time - at) > 0.8) player.setTime(at);
         if (shouldPlay && !player.playing) {
@@ -121,9 +123,15 @@ async function apply() {
   }
 }
 
+/** The room's track does not play here: the server moves on once nobody can play it. */
+function cant(m) {
+  say("Этот трек у вас не включается");
+  if (/^\d{1,20}$/.test(String(m.track?.id ?? ""))) send({ t: "cant", id: String(m.track.id) });
+}
+
 function leave(message) {
   const was = ws;
-  ws = null; code = ""; peers = 0; incoming = null; syncedClock = false;
+  ws = null; code = ""; peers = 0; incoming = null; last = null; syncedClock = false;
   while (clockWaiters.length) clockWaiters.pop()();
   clearInterval(pingTimer);
   plus.reset();
@@ -162,7 +170,11 @@ async function connect(room, asHost) {
       peers = m.n;
       follow();
       sync();
-    } else if (m.t === "state") { incoming = m; apply(); }
+    } else if (m.t === "state") {
+      last = incoming = m;
+      plus.playing(m.track?.id);
+      apply();
+    }
     else if (plus.message(m)) follow();
   };
   sock.onclose = () => { if (ws === sock) leave(peers ? "Связь с комнатой пропала" : WHY.failed); };
@@ -234,15 +246,26 @@ export function init(p, toast, user) {
     if (ws && plus.queued() && player.current) send({ t: "ended", id: tid(player.current) });
   });
   knownPlaying = player.playing;
+  let slept = false;
+  player.addEventListener("slept", () => { if (ws) slept = true; });
   player.addEventListener("track", (e) => {
     if (!e.detail) { if (ws) leave(); return; }
-    if (ws && !applying) share();
+    if (ws && !applying && !player.asleep) share();
   });
-  player.addEventListener("seek", () => { if (ws && !applying) share(); });
+  player.addEventListener("seek", () => { if (ws && !applying && !player.asleep) share(); });
   player.addEventListener("state", () => {
     if (player.loading || player.startAt != null) return;
     if (player.playing === knownPlaying) return;
     knownPlaying = player.playing;
+    if (player.asleep) return;
+    if (knownPlaying && slept && ws && last) {
+      // woken up after the sleep timer: back to what the room plays now
+      slept = false;
+      incoming = last;
+      apply();
+      return;
+    }
+    slept = false;
     if (ws && !applying && !player.audio.ended) share();
   });
 }
