@@ -21,6 +21,7 @@ import app.soundclaude.android.core.Prefs
 import app.soundclaude.android.core.Track
 import app.soundclaude.android.features.Account
 import app.soundclaude.android.features.Pairing
+import app.soundclaude.android.features.Remote
 import app.soundclaude.android.features.Say
 import app.soundclaude.android.features.Update
 import app.soundclaude.android.features.act
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { if (Api.linkOf(it) != null) openLink(this, it) else Say("Это не ссылка SoundCloud.") }
             Intent.ACTION_VIEW -> i.dataString?.let { openLink(this, it) }
             // test builds only: the QR text without the camera
-            "app.soundclaude.PAIR" -> if (BuildConfig.DEBUG) i.getStringExtra("qr")?.let { Scan.open = true; Pairing.start(it) }
+            "app.soundclaude.PAIR" -> if (BuildConfig.DEBUG) i.getStringExtra("qr")?.let { if (Remote.take(it)) Nav.go("remote") else { Scan.open = true; Pairing.start(it) } }
             "app.soundclaude.TRACK" -> i.getStringExtra("track")?.filter(Char::isDigit)?.ifEmpty { null }?.let { id -> act { trackCard(this, Api.obj<Track>("/tracks/$id")); null } }
         }
     }

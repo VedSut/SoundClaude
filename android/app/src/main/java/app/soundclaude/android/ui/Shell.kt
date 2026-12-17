@@ -99,7 +99,7 @@ private fun Home() {
             CompositionLocalProvider(LocalRoute provides r) {
                 when (r.name) {
                     "feed" -> FeedPage(); "search" -> SearchPage(); "likes" -> LikesPage(); "playlists" -> PlaylistsPage(); "more" -> MorePage()
-                    "playlist" -> PlaylistPage(r.arg); "user" -> UserPage(r.arg); "offline" -> OfflinePage(); "stats" -> StatsPage(); "dig" -> DigPage(); "settings" -> SettingsPage()
+                    "playlist" -> PlaylistPage(r.arg); "user" -> UserPage(r.arg); "offline" -> OfflinePage(); "stats" -> StatsPage(); "dig" -> DigPage(); "remote" -> RemotePage(); "settings" -> SettingsPage()
                 }
             }
         }

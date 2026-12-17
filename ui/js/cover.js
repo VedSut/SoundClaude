@@ -49,23 +49,31 @@ function palette(found) {
   };
 }
 
+/** Theme variables in the colours of the track's artwork. */
+export function colours(t) {
+  const src = t && art(t, "t67x67");
+  return new Promise((done) => {
+    const apply = (found) => done(palette(found));
+    if (!src) return apply(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = c.height = 32;
+        const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, 32, 32);
+        apply(dominant(g.getImageData(0, 0, 32, 32).data));
+      } catch { apply(null); }
+    };
+    img.onerror = () => apply(null);
+    img.src = src;
+  });
+}
+
 let run = 0;
-function update(t) {
+async function update(t) {
   if (window.scTheme?.get() !== "cover") return;
-  const src = t && art(t, "t67x67"), mine = ++run;
-  const apply = (found) => { if (mine === run) window.scTheme.cover(palette(found)); };
-  if (!src) return apply(null);
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.onload = () => {
-    try {
-      const c = document.createElement("canvas"); c.width = c.height = 32;
-      const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, 32, 32);
-      apply(dominant(g.getImageData(0, 0, 32, 32).data));
-    } catch { apply(null); }
-  };
-  img.onerror = () => apply(null);
-  img.src = src;
+  const mine = ++run, vars = await colours(t);
+  if (mine === run) window.scTheme.cover(vars);
 }
 
 export function watch(player) {

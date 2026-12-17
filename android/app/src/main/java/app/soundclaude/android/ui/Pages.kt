@@ -58,6 +58,7 @@ import app.soundclaude.android.features.Folders
 import app.soundclaude.android.features.Lists
 import app.soundclaude.android.features.Mine
 import app.soundclaude.android.features.Offline
+import app.soundclaude.android.features.Remote
 import app.soundclaude.android.features.Pictures
 import app.soundclaude.android.features.Playlists
 import app.soundclaude.android.features.Rescue
@@ -476,6 +477,7 @@ fun MorePage() = PageList {
             Door(Icons.offline, "Офлайн", if (Offline.tracks.isEmpty()) "Музыка без интернета" else tracksWord(Offline.tracks.size)) { Nav.go("offline") }
             Door(Icons.stats, "Статистика", "Сколько и что вы слушали") { Nav.go("stats") }
             Door(Icons.people, "Слушать вместе", "Один трек на одной секунде с другом") { togetherSheet() }
+            Door(Icons.phone, "Пульт", "Управлять музыкой на компьютере") { if (Remote.paired) Nav.go("remote") else { Scan.remote = true; Scan.open = true } }
             Door(Icons.computer, "Войти на компьютере", "Отсканировать QR-код с экрана SoundClaude") { Scan.open = true }
             Door(Icons.settings, "Настройки", "Звук, темы, мини-плеер, уведомления") { Nav.go("settings") }
         }

@@ -248,3 +248,8 @@ dialog.clip[open] { display: flex; gap: 24px; align-items: center; max-width: ca
 .ph-body .ph-code { margin: 4px 0 16px; padding: 18px; border-radius: 18px; background: var(--canvas); color: var(--ink); text-align: center; font: 700 42px/1 var(--display); letter-spacing: .08em; }
 .ph-check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 14px; font-size: 14px; cursor: pointer; }
 .ph-check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); flex: none; }
+
+/* ---------- time capsule, the phone as a remote ---------- */
+.capsule-note { color: var(--muted); font-size: 13.5px; margin: -6px 0 10px; }
+.ph-body .rc-note { color: var(--ink); font-weight: 600; }
+.rc-qr { min-height: 300px; }

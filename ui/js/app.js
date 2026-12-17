@@ -31,6 +31,9 @@ import * as together from "./together.js";
 import * as rescue from "./rescue.js";
 import * as dig from "./dig.js";
 import * as phone from "./phone.js";
+import * as capsule from "./capsule.js";
+import * as wall from "./wall.js";
+import * as remoteControl from "./remote.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -607,6 +610,17 @@ function bigHead({ img, collage, kicker, name, sub, getTracks, all, local }) {
   } };
 }
 
+/** Every like as SoundCloud lists it (with its date); stops when the page is left. */
+async function allLikes(token) {
+  const all = [];
+  let p = await likesFirst();
+  for (let n = 0; ; n++) {
+    all.push(...p.items);
+    if (!p.next || n > 60 || token !== routeToken) return all;
+    p = await page(p.next);
+  }
+}
+
 // Folders and forgotten likes ------------------------------------------------
 async function renderLikesTab(tab, token) {
   if (tab === "gone") {
@@ -615,6 +629,7 @@ async function renderLikesTab(tab, token) {
     rescue.render($("#tab-body"), state.me.id, (list) => trackRows(list, registerList(list)), () => token === routeToken);
     return;
   }
+  if (tab === "then") return renderCapsule(token);
   const folder = tab !== "old";
   view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs(tab)}<div id="tab-body">${skeleton()}</div>`;
   await folders.ready;
@@ -625,15 +640,9 @@ async function renderLikesTab(tab, token) {
     if (!f) { location.hash = "#/likes"; return; }
     list = f.tracks.slice(); name = f.name; sub = tracksWord(list.length);
   } else {
-    const all = [];
-    try {
-      let p = await likesFirst();
-      for (let n = 0; ; n++) {
-        all.push(...p.items.map(trackOf).filter(Boolean));
-        if (!p.next || n > 60 || token !== routeToken) break;
-        p = await page(p.next);
-      }
-    } catch (e) { if (token === routeToken) $("#tab-body").innerHTML = failState(e); return; }
+    let all;
+    try { all = (await allLikes(token)).map(trackOf).filter(Boolean); }
+    catch (e) { if (token === routeToken) $("#tab-body").innerHTML = failState(e); return; }
     const recent = await stats.recent(60);
     if (token !== routeToken) return;
     list = taste.shuffle(all.filter((t) => playable(t) && !recent.has(tid(t)))).slice(0, 40);
@@ -653,6 +662,32 @@ async function renderLikesTab(tab, token) {
   $("[data-folder-edit]")?.addEventListener("click", (e) => folders.edit(tab, e.currentTarget, toast, (gone) => {
     if (gone) location.hash = "#/likes"; else navigate();
   }));
+}
+
+/** What sounded and what was liked around this day a month, half a year, a year ago… */
+async function renderCapsule(token) {
+  view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs("then")}<div id="tab-body">${skeleton()}</div>`;
+  let likes = [], failed = null;
+  try { likes = await allLikes(token); } catch (e) { failed = e; }      // what was heard is known offline too
+  const heard = await stats.raw();
+  await folders.ready;
+  if (token !== routeToken) return;
+  $(".like-tabs").outerHTML = folders.tabs("then");
+  const found = capsule.pick(heard, likes.map((x) => ({ at: x.created_at, track: trackOf(x) })), new Date())
+    .map((s) => ({ ...s, tracks: s.tracks.filter((t) => playable(t) && !blocked.has(t)) })).filter((s) => s.tracks.length);
+  const body = $("#tab-body");
+  if (!found.length) {
+    body.innerHTML = failed ? failState(failed) : emptyState("Капсула пока пустая", "Здесь появится то, что вы слушали и лайкали в эти же дни месяц, полгода или год назад.");
+    return;
+  }
+  $(".page-head").remove();
+  const seen = new Set(), all = found.flatMap((s) => s.tracks).filter((t) => !seen.has(tid(t)) && seen.add(tid(t)));
+  const head = bigHead({ collage: all.map((t) => art(t, "t300x300")).filter(Boolean), name: "Капсула времени", sub: "Что вы слушали и лайкали в эти же дни раньше", getTracks: () => all });
+  body.innerHTML = head.html + found.map((s) => {
+    const note = [s.dates, s.heard >= 60 ? `слушали ${fmtLong(s.heard)}` : "", s.liked ? `в лайки попало: ${s.liked}` : ""].filter(Boolean).join(", ");
+    return `<h2 class="section-title">${esc(s.name)}</h2><p class="capsule-note">${esc(note)}</p><ul class="tracks">${trackRows(s.tracks, registerList(s.tracks))}</ul>`;
+  }).join("");
+  head.bind(body);
 }
 view.addEventListener("click", (e) => {
   if (e.target.closest("[data-folder-new]")) folders.create(toast, (id) => { location.hash = `#/likes?f=${id}`; });
@@ -1073,6 +1108,8 @@ function renderSettings() {
         </div>
         <div class="set-row"><div class="set-text"><b>Телефон</b><span>Войти в SoundClaude на Android по QR-коду, без пароля. Плейлисты, папки и статистика перейдут вместе с вами.</span></div>
           <button class="btn btn-ghost" type="button" id="phone-connect">Подключить телефон</button></div>
+        <div class="set-row"><div class="set-text"><b>Телефон как пульт</b><span>Музыка играет на компьютере, а очередь, громкость и лайки под рукой на телефоне. Можно продолжить трек на телефоне с той же секунды.</span></div>
+          <button class="btn btn-ghost" type="button" id="remote-connect">Подключить пульт</button></div>
       </section>
       <section class="set-group">
         <h2>Запуск</h2>
@@ -1131,6 +1168,7 @@ function renderSettings() {
           <div class="seg" role="radiogroup" aria-label="Размер интерфейса">${["auto", "100", "115", "130", "150", "175"].map((v) =>
             `<button class="chip" type="button" role="radio" data-zoom="${v}" aria-checked="${zoomPick() === v}">${v === "auto" ? "Авто" : v + "%"}</button>`).join("")}</div></div>
         ${setRow("s-rail", "Панель «Сейчас играет»", "Обложка и очередь треков справа, когда окно достаточно широкое.", pref.rail)}
+        ${setRow("s-wall", "Живые обои", "Визуализатор в цветах обложки на рабочем столе, позади значков. Когда стол закрыт игрой или развёрнутым окном, обои засыпают. Только на главном мониторе.", wall.enabled())}
         ${setRow("s-calm", "Сдержанные анимации", "Без движения букв, вспышек и переходов. Удобно на слабых компьютерах.", pref.calm)}
         ${setRow("s-intro", "Заставка при запуске", "Волна и логотип при каждом открытии окна. Пропускается любой клавишей.", pref.intro)}
       </section>
@@ -1173,6 +1211,7 @@ function renderSettings() {
         const t = player.current || state.hero?.track;
         if (on && t) invoke("overlay_show", { card: overlayCard(t), force: true }).catch((e) => toast(explain(e)));
       }
+      else if (s.id === "s-wall") wall.set(on).catch(() => { s.setAttribute("aria-checked", false); toast("Windows не дала поставить живые обои."); });
       else if (s.id === "s-discord") { pref.set("discord", on); syncDiscord(); }
       else if (s.id === "s-dcover") { pref.set("discordCover", on); syncDiscord(); }
       else if (s.id === "s-dbutton") { pref.set("discordButton", on); syncDiscord(); }
@@ -1216,6 +1255,7 @@ function renderSettings() {
       return;
     }
     if (e.target.closest("#phone-connect")) return void phone.connect(false);
+    if (e.target.closest("#remote-connect")) return void remoteControl.open();
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
   });
 }
@@ -1273,7 +1313,7 @@ function setLiked(t, on) {
   if (on) state.liked.add(id); else { state.liked.delete(id); rescue.forget(id); }
   saveLiked();
   $$(`.track[data-id="${CSS.escape(id)}"] .t-like`).forEach((b) => b.setAttribute("aria-pressed", on));
-  if (player.current && tid(player.current) === id) { $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); }
+  if (player.current && tid(player.current) === id) { $$(".dock .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); remoteControl.push(); }
 }
 
 // ---------------------------------------------------------------- player surfaces
@@ -1530,6 +1570,7 @@ function syncVolume() {
     vol.style.setProperty("--v", v * 100 + "%");
     box.classList.toggle("muted", player.muted || player.volume === 0);
   }
+  remoteControl.push();
 }
 for (const vol of $$(".volume input")) vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
 syncVolume();
@@ -1540,6 +1581,12 @@ taste.watch(player);
 player.dj = new Dj(player);
 together.init(player, toast, () => state.me);
 rescue.init(toast);
+wall.init(player);
+remoteControl.init(player, {
+  signedIn: () => !!state.me, isLiked, toast,
+  like: (t) => toggleLike(t, null),
+  volume: (v) => { player.setVolume(v); syncVolume(); },
+});
 const lookForLost = () => { if (state.me && navigator.onLine) rescue.scan(state.me.id).catch(() => {}); };
 window.__TAURI__?.event.listen("releases-tick", lookForLost);
 stats.watch(player);

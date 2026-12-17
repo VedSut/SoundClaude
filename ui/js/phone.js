@@ -28,7 +28,7 @@ async function merge(d) {
   await lists.merge(d.playlists); await folders.merge(d.folders); await stats.merge(d.stats); await blocked.merge(d.blocked);
 }
 
-function svg({ size, cells }) {
+export function svg({ size, cells }) {
   let p = "";
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (cells[y * size + x] === "1") p += `M${x} ${y}h1v1h-1z`;
   return `<svg class="ph-qr" viewBox="-3 -3 ${size + 6} ${size + 6}" role="img" aria-label="QR-код для телефона" shape-rendering="crispEdges"><path d="${p}"/></svg>`;

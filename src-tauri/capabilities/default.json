@@ -18,6 +18,8 @@
     "allow-browsers",
     "allow-login",
     "allow-login-token",
+    "allow-wall-set",
+    "allow-qr",
     "allow-pair-start",
     "allow-pair-stop",
     "allow-pair-frame",

@@ -563,7 +563,7 @@ object Playlists {
     }
 
     /** Entries arrive as stubs (often just an id); fetch full tracks in order. */
-    private suspend fun hydrate(stubs: List<JsonObject>): List<Track> = coroutineScope {
+    suspend fun hydrate(stubs: List<JsonObject>): List<Track> = coroutineScope {
         val full = HashMap<Long, Track>()
         stubs.mapNotNull(::trackOf).forEach { full[it.id] = it }
         val ids = stubs.mapNotNull { it["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() }

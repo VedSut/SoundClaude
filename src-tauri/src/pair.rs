@@ -144,11 +144,21 @@ pub async fn pair_start(sc: State<'_, Sc>, pair: State<'_, Pair>, want: bool) ->
     OsRng.fill_bytes(&mut r);
     let room: String = r.iter().map(|b| ABC[*b as usize % ABC.len()] as char).collect();
     let text = format!("SOUNDCLAUDE1.{room}.{}.{}.{}", if want { "G" } else { "S" }, B64.encode(&public), B64.encode(secret));
+    let code = draw(room, text)?;
+    *pair.0.lock().unwrap() = Some(Pairing { want, own: Some(own), public, secret, born: Instant::now(), keys: None, parts: vec![], allowed: false, library: false });
+    Ok(code)
+}
+
+fn draw(room: String, text: String) -> Result<Code, String> {
     let qr = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L).map_err(|_| "pair_broken")?;
     let cells = qr.to_colors().iter().map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' }).collect();
-    let size = qr.width();
-    *pair.0.lock().unwrap() = Some(Pairing { want, own: Some(own), public, secret, born: Instant::now(), keys: None, parts: vec![], allowed: false, library: false });
-    Ok(Code { room, size, cells })
+    Ok(Code { room, size: qr.width(), cells })
+}
+
+/// The code for the remote control (ui/js/remote.js makes its text).
+#[tauri::command]
+pub fn qr(text: String) -> Result<Code, String> {
+    draw(String::new(), text)
 }
 
 #[tauri::command]

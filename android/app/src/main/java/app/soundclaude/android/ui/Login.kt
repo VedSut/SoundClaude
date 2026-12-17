@@ -71,6 +71,7 @@ import app.soundclaude.android.core.explain
 import app.soundclaude.android.features.Account
 import app.soundclaude.android.features.PairQr
 import app.soundclaude.android.features.Pairing
+import app.soundclaude.android.features.Remote
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -83,7 +84,11 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 /** The QR screen, above everything else. */
-object Scan { var open by mutableStateOf(false) }
+object Scan {
+    var open by mutableStateOf(false)
+    /** Opened to become the computer's remote, not to sign in. */
+    var remote by mutableStateOf(false)
+}
 
 private val welcome = signature(64)
 
@@ -193,7 +198,7 @@ private fun MailLogin(close: () -> Unit) {
 @Composable
 fun ScanPage() {
     val ctx = LocalContext.current
-    fun close() { Pairing.cancel(); Scan.open = false }
+    fun close() { Pairing.cancel(); Scan.open = false; Scan.remote = false }
     BackHandler { close() }
     var ok by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by remember { mutableStateOf(false) }
@@ -208,9 +213,12 @@ fun ScanPage() {
                 when (step) {
                     Pairing.Step.Off -> {
                         Title(if (Api.loggedIn) "Наведите на QR-код" else "Войти через компьютер")
-                        T(if (Api.loggedIn) "На компьютере откройте SoundClaude. На экране входа выберите «Войти через телефон»." else "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить телефон». На экране появится QR-код.", color = C.muted)
+                        T(if (Scan.remote) "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить пульт». На экране появится QR-код." else if (Api.loggedIn) "На компьютере откройте SoundClaude. На экране входа выберите «Войти через телефон»." else "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить телефон». На экране появится QR-код.", color = C.muted)
                         Box(Modifier.fillMaxWidth().height(380.dp).clip(box(28.dp)).background(Color(0xFF111318)), contentAlignment = Alignment.Center) {
-                            if (ok) { Camera { if (PairQr.parse(it) != null) Pairing.start(it) }; Frame() }
+                            if (ok) { Camera {
+                                if (Api.loggedIn && Remote.take(it)) { close(); Nav.go("remote") }
+                                else if (PairQr.parse(it) != null) Pairing.start(it)
+                            }; Frame() }
                             else if (refused) Column(Modifier.padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
                                 T("Без камеры QR-код не прочитать. Разрешите её для SoundClaude.", color = Color.White, align = TextAlign.Center)
                                 Btn("Разрешить", Kind.Signal) {
