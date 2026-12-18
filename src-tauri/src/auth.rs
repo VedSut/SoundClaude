@@ -14,23 +14,26 @@ use crate::api::{Sc, Session};
 /// Sign-in with a session code the user copied from their browser by hand:
 /// the fallback for browsers whose cookies only they can decrypt (Chrome v20),
 /// and for Android accounts created via Google/Apple OAuth.
-pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
+pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<serde_json::Value, String> {
     let token = clean_token(raw).ok_or("token_bad")?;
-    if !sc.token_works(&token).await? {
-        return Err("token_rejected".into());
-    }
-    sc.set_session(Some(Session { oauth_token: token })).await
+    let profile = sc.session_profile(&token).await?.ok_or("token_rejected")?;
+    sc.set_session(Some(Session { oauth_token: token })).await?;
+    Ok(profile)
 }
 
 /// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
 fn clean_token(raw: &str) -> Option<String> {
-    let mut t = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-    for prefix in ["oauth_token=", "OAuth ", "oauth "] {
-        if let Some(rest) = t.strip_prefix(prefix) {
-            t = rest.trim();
-        }
-    }
-    let t = t.split(';').next()?.trim();
+    let trim = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\u{feff}' | '\u{200b}');
+    let raw = raw.trim_matches(trim);
+    let field = raw.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key.trim() == "oauth_token").then_some(value)
+    }).unwrap_or(raw.split(';').next()?);
+    let t = field.trim_matches(trim);
+    let t = match t.split_once(char::is_whitespace) {
+        Some((scheme, value)) if scheme.eq_ignore_ascii_case("oauth") || scheme.eq_ignore_ascii_case("bearer") => value.trim_matches(trim),
+        _ => t,
+    };
     let ok = t.len() >= 16
         // old tokens are 2-123-…, current ones are JWTs of ~900 characters
         && t.len() <= 4096
@@ -505,6 +508,8 @@ mod tests {
         assert_eq!(clean_token(&format!("OAuth {t}")).as_deref(), Some(t));
         assert_eq!(clean_token(&format!("\"{t}\"")).as_deref(), Some(t));
         assert_eq!(clean_token("nonsense"), None);
+        assert_eq!(clean_token(&format!("oauth_token = \"{t}\"; path=/")).as_deref(), Some(t));
+        assert_eq!(clean_token(&format!("Bearer {t}\u{200b}")).as_deref(), Some(t));
         let jwt = format!("eyJhbGciOiJSUzI1NiJ9.{}.{}", "a".repeat(600), "B-_c".repeat(60));
         assert_eq!(clean_token(&format!("oauth_token={jwt}")).as_deref(), Some(jwt.as_str()));
         assert_eq!(clean_token("2-1234 5678 90ab cdef"), None);

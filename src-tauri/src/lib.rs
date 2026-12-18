@@ -131,8 +131,7 @@ async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Re
 /// Signs in with a session code pasted by the user.
 #[tauri::command]
 async fn login_token(sc: State<'_, Sc>, token: String) -> Result<Value, String> {
-    auth::login_with_token(&sc, &token).await?;
-    sc.get_json("/me", None).await
+    auth::login_with_token(&sc, &token).await
 }
 
 #[cfg(windows)]

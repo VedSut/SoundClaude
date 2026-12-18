@@ -7,7 +7,7 @@ function measure() {
   const bridge = window.GlassBridge;
   if (!bridge) return;
   let next = "off";
-  if (root.dataset.theme === "glass" && !document.body.classList.contains("booting") &&
+  if (!document.hidden && root.dataset.theme === "glass" && !document.body.classList.contains("booting") &&
       document.querySelector("#stage").hidden && !document.querySelector("dialog[open]")) {
     const data = {width:innerWidth};
     for (const [key, selector] of Object.entries(panels)) {
@@ -20,6 +20,7 @@ function measure() {
 }
 function schedule() {
   cancelAnimationFrame(frame);
+  if (document.hidden) return;
   frame = requestAnimationFrame(measure);
 }
 const resize = new ResizeObserver(schedule);
@@ -30,5 +31,6 @@ changes.observe(document.querySelector("#stage"), {attributes:true,attributeFilt
 changes.observe(document.body, {attributes:true,attributeFilter:["class"]});
 changes.observe(app, {childList:true});
 document.addEventListener("themechange", schedule);
+document.addEventListener("visibilitychange", () => document.hidden ? measure() : schedule());
 window.addEventListener("resize",schedule);
 schedule();

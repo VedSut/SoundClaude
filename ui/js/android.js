@@ -1,7 +1,33 @@
-import { invoke, explain, openExternal, art } from "./api.js";
+import { invoke, explain, openExternal, art, trackOf, playlistOf } from "./api.js";
 import { slim } from "./resume.js";
 
 const key = "sc.websiteLibrary";
+let sessionVersion = 0;
+let needsLogin = false;
+
+export async function libraryPage(user, section, fetchPage) {
+  const storageKey = "sc.library." + user + "." + section;
+  const version = sessionVersion;
+  try {
+    if (!navigator.onLine) throw "network";
+    const page = await fetchPage();
+    const items = page.items.map(section === "likes" ? trackOf : playlistOf).filter(Boolean)
+      .map(x => section === "likes" ? slim(x) : {
+        ...slim(x), urn: x.urn, track_count: x.track_count,
+        calculated_artwork_url: x.calculated_artwork_url || x.tracks?.find(t => t.artwork_url)?.artwork_url,
+      });
+    if (version === sessionVersion) {
+      try { localStorage.setItem(storageKey, JSON.stringify(items)); } catch { /* full storage */ }
+    }
+    return page;
+  } catch (e) {
+    if (e !== "network" && e !== "no_client_id" && !String(e).startsWith("http_5")) throw e;
+    let items;
+    try { items = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+    if (!Array.isArray(items)) throw e;
+    return { items, next: null, offline: true };
+  }
+}
 
 export function website(path = "sync") {
   if (window.AccountBrowser) window.AccountBrowser.postMessage(path);
@@ -9,6 +35,8 @@ export function website(path = "sync") {
 }
 
 export function forgetProfile() {
+  sessionVersion++;
+  needsLogin = false;
   localStorage.removeItem(key);
   if (window.AccountBrowser) window.AccountBrowser.postMessage("logout");
 }
@@ -102,27 +130,50 @@ export function setupAndroid({ enter, leave, error, guestMode, notify, loggedIn 
 
   let lastCheck = 0;
   function refresh(force = false) {
+    if (needsLogin || !navigator.onLine) return;
     if (!window.AccountBrowser || !localStorage.getItem(key) || login.disabled || document.hidden) return;
     if (!force && Date.now() - lastCheck < 30000) return;
     lastCheck = Date.now();
     window.AccountBrowser.postMessage("refresh");
   }
   document.addEventListener("visibilitychange", () => refresh());
-  window.addEventListener("online", () => refresh(true));
+  window.addEventListener("online", () => {
+    refresh(true);
+    for (const img of document.querySelectorAll('img[src^="https://"]')) {
+      if (img.complete && !img.naturalWidth) img.src = img.src;
+    }
+  });
   setInterval(refresh, 300000);
   setTimeout(refresh, 3000);
 
   if (window.AccountBrowser) window.AccountBrowser.onmessage = async (e) => {
     const payload = JSON.parse(e.data);
-    if (payload.closed) { refresh(true); return; }
+    if (payload.closed) { setTimeout(() => refresh(true), 500); return; }
     const automatic = payload.automatic;
     if (login.disabled || (automatic && !localStorage.getItem(key))) return;
+    const version = sessionVersion;
     const previous = JSON.parse(localStorage.getItem(key) || "null");
-    if (automatic && previous?.username !== payload.name) return;
-    const likes = Array.isArray(payload.likes) ? payload.likes : [];
-    const playlists = Array.isArray(payload.playlists) ? payload.playlists : [];
-    // Never silently wipe a non-trivial library during a background check.
-    if (automatic && (previous?.songs?.length || 0) >= 5 && !likes.length) return;
+    if (payload.signedIn && payload.name && !automatic) {
+      needsLogin = false;
+      const profile = previous?.username === payload.name ? previous : {
+        id: "website:" + payload.name, username: payload.name, avatar_url: payload.avatar,
+        website: true, publicOnly: true, songs: [], sets: [], likes_count: 0,
+      };
+      localStorage.setItem(key, JSON.stringify(profile));
+      history.replaceState(null, "", "#/likes");
+      enter(profile);
+      notify("Вход выполнен. Загружаем лайки и плейлисты в фоне.");
+      setTimeout(() => refresh(true), 600);
+      return;
+    }
+    if (automatic && (payload.requiresLogin || (payload.name && previous?.username !== payload.name))) {
+      needsLogin = true;
+      notify("Проверьте вход в SoundCloud в настройках → Обновить библиотеку. Сохранённые списки доступны.");
+      return;
+    }
+    const { likes, playlists } = payload;
+    if (!payload.name || !Array.isArray(likes) || !Array.isArray(playlists)) return;
+    needsLogin = false;
     const fingerprint = JSON.stringify([likes, playlists]);
     if (automatic && previous?.fingerprint === fingerprint) return;
 
@@ -136,13 +187,18 @@ export function setupAndroid({ enter, leave, error, guestMode, notify, loggedIn 
       const sameUser = previous?.username === name;
       const [songsRes, setsRes] = await Promise.all([
         resolveItems(likes, "track", sameUser ? previous?.songs : [], sameUser ? previous?.deadSongs : []),
-        resolveItems(playlists, "playlist", sameUser ? previous?.sets : [], sameUser ? previous?.deadSets : []),
+        resolveItems(playlists, "playlist", automatic && sameUser ? previous?.sets : [], automatic && sameUser ? previous?.deadSets : []),
       ]);
-      if (refreshing && !$("#login").hidden) return;
+      if (version !== sessionVersion || (refreshing && !$("#login").hidden)) return;
       // On transient network drops during background sync, keep existing data and retry later.
-      if (automatic && (songsRes.transient || setsRes.transient)) return;
+      if (sameUser && (songsRes.transient || setsRes.transient)) throw "network";
 
-      const songs = songsRes.items, sets = setsRes.items;
+      const merge = (items, saved) => {
+        if (!payload.partial || !sameUser) return items;
+        const ids = new Set(items.map(x => String(x.id)));
+        return items.concat(saved.filter(x => !ids.has(String(x.id))));
+      };
+      const songs = merge(songsRes.items, previous?.songs), sets = merge(setsRes.items, previous?.sets);
       const profile = {
         id: "website:" + name,
         username: name,
@@ -155,7 +211,7 @@ export function setupAndroid({ enter, leave, error, guestMode, notify, loggedIn 
         deadSets: setsRes.dead,
         likes_count: songs.length,
       };
-      if (!songsRes.transient && !setsRes.transient) profile.fingerprint = fingerprint;
+      if (!payload.partial && !songsRes.transient && !setsRes.transient) profile.fingerprint = fingerprint;
       localStorage.setItem(key, JSON.stringify(profile));
 
       if (automatic) {
@@ -168,7 +224,8 @@ export function setupAndroid({ enter, leave, error, guestMode, notify, loggedIn 
       history.replaceState(null, "", "#/likes");
       enter(profile);
       const skipped = likes.length + playlists.length - songs.length - sets.length;
-      notify(skipped > 0 ? "Недоступно записей: " + skipped : "Библиотека обновлена");
+      notify(payload.partial ? "Загружена часть библиотеки. Старые записи сохранены." :
+        skipped > 0 ? "Недоступно записей: " + skipped : "Библиотека обновлена");
     } catch (err) {
       if (!automatic) (refreshing ? notify : error)(explain(typeof err === "string" ? err : "network"));
     } finally {

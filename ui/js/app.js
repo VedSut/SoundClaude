@@ -1,4 +1,4 @@
-import { bindPlayback, setupAndroid, website, forgetProfile } from "./android.js";
+import { libraryPage, bindPlayback, setupAndroid, website, forgetProfile } from "./android.js";
 import { invoke, appWindow, openExternal, page, get, trackOf, playlistOf, tid, pid, art, playable, fmtTime, fmtCount, plural, countWord, esc, explain } from "./api.js";
 import { Wave, signaturePeaks, reduceMotion } from "./wave.js";
 import { Player } from "./player.js";
@@ -685,7 +685,12 @@ function renderOffline(r, token) {
 offline.onChange(() => { if (state.me && parseRoute().name === "offline") navigate(); });
 
 // Likes --------------------------------------------------------------------
-const likesFirst = () => state.me.publicOnly ? Promise.resolve({ items: state.me.songs || localLikes(), next: null }) : cached("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
+function firstPage(section, fetchPage, ttl) {
+  if (!android) return cached(section, fetchPage, ttl);
+  const user = state.me.id;
+  return cached(section, () => libraryPage(user, section, fetchPage), ttl);
+}
+const likesFirst = () => state.me.publicOnly ? Promise.resolve({ items: state.me.songs || localLikes(), next: null }) : firstPage("likes", () => page(`/users/${state.me.id}/track_likes`, { linked_partitioning: "1", limit: "50" }), 60e3);
 
 async function renderLikes(r, token) {
   const tab = r.q.get("f") || "";
@@ -697,6 +702,7 @@ async function renderLikes(r, token) {
   try {
     const first = await likesFirst();
     if (token !== routeToken) return;
+    if (first.offline) toast("Нет связи. Показаны последние сохранённые лайки.");
     if (!first.items.length) {
       $("#likes-list").innerHTML = emptyState("Здесь будут треки, которые вам понравились", "Нажмите на сердце рядом с треком, и он сохранится в этом списке.");
       return;
@@ -748,12 +754,13 @@ async function renderPlaylists(r, token) {
   }));
   const local = await lists.own();
   const [own, lib, mix] = await Promise.allSettled([
-    state.me.publicOnly ? {items:[]} : cached("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
-    state.me.publicOnly ? {items:state.me.sets || []} : cached("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
+    state.me.publicOnly ? {items:[]} : firstPage("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
+    state.me.publicOnly ? {items:state.me.sets || []} : firstPage("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
     mixed(),
   ]);
   if (token !== routeToken) return;
   if (!local.length && own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
+  if (own.value?.offline || lib.value?.offline) toast("Нет связи. Показаны сохранённые плейлисты.");
   const mine = own.status === "fulfilled" ? own.value.items.map(playlistOf).filter(Boolean) : [];
   const mineIds = new Set(mine.map(pid));
   const saved = (lib.status === "fulfilled" ? lib.value.items : []).map(playlistOf)
@@ -1237,6 +1244,7 @@ function renderBlocked() {
 
 // ---------------------------------------------------------------- likes
 function isLiked(t) {
+  if (state.me?.website) return state.liked.has(tid(t));
   const p = pending.get(tid(t));
   return p ? p.on : state.liked.has(tid(t)) || !!t.user_favorite;
 }
@@ -1287,6 +1295,11 @@ function flushLikes() {
 }
 setInterval(flushLikes, 180e3);
 addEventListener("online", flushLikes);
+if (android) addEventListener("online", () => {
+  if (!state.me || state.me.publicOnly) return;
+  for (const section of ["likes", "own", "library"]) dropCache(section);
+  if (["likes", "playlists"].includes(parseRoute().name)) navigate();
+});
 function saveLiked() {
   if (state.me) localStorage.setItem("sc.liked." + state.me.id, JSON.stringify([...state.liked]));
 }
@@ -1954,7 +1967,7 @@ function setWaiting(on) {
 }
 
 loginBtn.addEventListener("click", async () => {
-  if (android) return website();
+  if (android) return website("signin");
   showLoginError("");
   setWaiting(true);
   try {
@@ -2071,6 +2084,12 @@ if (android) window.addEventListener("library-refresh", ({detail:profile}) => {
   if (!state.me?.website || state.me.id !== profile.id) return;
   state.me = profile;
   state.liked = new Set(profile.songs.map(tid));
+  for (const btn of $$(".track[data-id] .t-like")) {
+    btn.setAttribute("aria-pressed", state.liked.has(btn.closest(".track").dataset.id));
+  }
+  if (player.current) {
+    for (const btn of $$(".dock .like-btn, #stage .like-btn")) btn.setAttribute("aria-pressed", isLiked(player.current));
+  }
   saveLiked();
   library.forget();
   cache.clear();
@@ -2097,7 +2116,9 @@ function signedIn(me) {
   if (saved) player.restore(saved);
   // know what's liked without opening the Likes page, and without a connection
   state.liked.clear();
-  try { JSON.parse(localStorage.getItem("sc.liked." + me.id) || "[]").forEach((id) => state.liked.add(String(id))); } catch {}
+  if (!me.website) {
+    try { JSON.parse(localStorage.getItem("sc.liked." + me.id) || "[]").forEach((id) => state.liked.add(String(id))); } catch {}
+  }
   if (me.website) { me.songs.forEach(t => state.liked.add(tid(t))); saveLiked(); }
   else if (!onDevice()) page(`/users/${me.id}/track_likes`, { linked_partitioning: "1", limit: "200" })
     .then((p) => {

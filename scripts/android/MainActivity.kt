@@ -23,6 +23,12 @@ class MainActivity : TauriActivity() {
     private var site: Dialog? = null
     private var backgroundReader: Dialog? = null
     private var player: WebView? = null
+    private var retryLibrary: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        retryLibrary?.invoke()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -54,6 +60,7 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onStop() {
+        backgroundReader?.dismiss()
         super.onStop()
         keepPlaybackAlive()
     }
@@ -114,7 +121,10 @@ class MainActivity : TauriActivity() {
                     removeAllCookies(null)
                     flush()
                 }
-                WebStorage.getInstance().deleteAllData()
+                // Keep the app's own offline library and preferences.
+                for (origin in listOf("https://m.soundcloud.com", "https://soundcloud.com", "https://secure.soundcloud.com")) {
+                    WebStorage.getInstance().deleteOrigin(origin)
+                }
                 return@addWebMessageListener
             }
             if (site == null) {
@@ -127,12 +137,12 @@ class MainActivity : TauriActivity() {
                     "settings" -> "settings"
                     else -> if (request.matches(Regex("[a-zA-Z0-9_-]+/(sets/)?[a-zA-Z0-9_-]+"))) request else "you/library"
                 }
-                showSite(path, automatic) { result -> reply.postMessage(result) }
+                showSite(path, automatic, request == "signin") { result -> reply.postMessage(result) }
             }
         }
     }
 
-    private fun showSite(path: String, automatic: Boolean, onLibrary: (String) -> Unit) {
+    private fun showSite(path: String, automatic: Boolean, signIn: Boolean, onLibrary: (String) -> Unit) {
         val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         if (automatic) {
             backgroundReader = dialog
@@ -192,6 +202,17 @@ class MainActivity : TauriActivity() {
             loadWithOverviewMode = true
         }
         browser.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (!request.isForMainFrame || automatic || !sync || request.method != "GET") return
+                if (request.url.toString() != "https://m.soundcloud.com/you/library") return
+                if (error.errorCode !in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT)) return
+                hint.text = "Нет связи с SoundCloud. Проверьте сеть и нажмите «Открыть Library»."
+                retryLibrary = {
+                    retryLibrary = null
+                    if (dialog.isShowing && view.url == request.url.toString()) view.reload()
+                }
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 if (uri.scheme != "https") return true
@@ -203,11 +224,13 @@ class MainActivity : TauriActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                if (!automatic) retryLibrary = null
                 label.text = Uri.parse(url).host
             }
         }
         dialog.setContentView(root)
         dialog.setOnDismissListener {
+            if (!automatic) retryLibrary = null
             if (automatic) backgroundReader = null else site = null
             if (!sync) onLibrary("{\"closed\":true}")
             root.removeView(browser)
@@ -216,7 +239,7 @@ class MainActivity : TauriActivity() {
         dialog.show()
         if (automatic) browser.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 60000)
         browser.loadUrl("https://m.soundcloud.com/$path")
-        if (sync) LibraryReader(browser, dialog, hint, library, automatic) { result ->
+        if (sync) LibraryReader(browser, dialog, hint, library, automatic, signIn) { result ->
             onLibrary(JSONObject(result).put("automatic", automatic).toString())
         }.start()
     }
@@ -230,6 +253,7 @@ private class LibraryReader(
     val hint: TextView,
     val button: Button,
     val automatic: Boolean,
+    val signIn: Boolean,
     val deliver: (String) -> Unit
 ) {
     private var expected = "/you/library"
@@ -239,6 +263,7 @@ private class LibraryReader(
     private var stagnant = 0
     private var emptyChecks = 0
     private var lastMaxScroll = -1
+    private var listChecks = 0
 
     fun start() {
         button.setOnClickListener {
@@ -255,6 +280,7 @@ private class LibraryReader(
         stagnant = 0
         emptyChecks = 0
         lastMaxScroll = -1
+        listChecks = 0
     }
 
     private fun schedule() {
@@ -281,10 +307,21 @@ private class LibraryReader(
     }
 
     private fun checkPage() {
+        if (expected != "/you/library" && ++listChecks >= 70) {
+            finishPartial()
+            return
+        }
         val uri = Uri.parse(web.url.orEmpty())
         if (uri.scheme != "https" || uri.host != "m.soundcloud.com" || uri.path != expected) {
-            if (++ticks == 24) {
-                if (automatic) { dialog.dismiss(); return }
+            if (++ticks >= 24) {
+                if (automatic) {
+                    dialog.dismiss()
+                    if (uri.scheme == "https" && uri.host in setOf("m.soundcloud.com", "soundcloud.com", "secure.soundcloud.com")
+                        && uri.path?.trimEnd('/') in setOf("/signin", "/sign-in", "/login", "/connect")) {
+                        deliver("""{"requiresLogin":true}""")
+                    }
+                    return
+                }
                 hint.text = "Войдите на сайте, затем нажмите «Открыть Library»."
             }
             schedule()
@@ -313,14 +350,16 @@ private class LibraryReader(
               const paths = [...document.links]
                 .filter(a => a.origin === location.origin && a.className.includes('CellLink') && re.test(a.pathname))
                 .map(a => a.pathname);
-              const busy = Boolean(document.querySelector('[aria-busy="true"], [role="progressbar"], [class*="Spinner"], [class*="Loading"], [class*="Skeleton"]'));
+              const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"], [class*="Spinner"], [class*="Loading"], [class*="Skeleton"]')].some(visible);
               const emptyEl = [...document.querySelectorAll('[class*="EmptyState"], [class*="emptyState"], main [class*="Empty"]')].find(visible);
               const root = document.scrollingElement || document.documentElement;
-              const maxScroll = Math.max(0, root.scrollHeight - window.innerHeight);
-              const atBottom = window.scrollY + window.innerHeight >= root.scrollHeight - 48;
-              if (paths.length > 0) {
-                window.scrollBy(0, Math.max(window.innerHeight * 1.5, 850));
-              }
+              let scroller = document.querySelector('a[class*="CellLink"]')?.parentElement;
+              while (scroller && scroller !== root && !(scroller.scrollHeight > scroller.clientHeight &&
+                     /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+              scroller ||= root;
+              const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+              const atBottom = scroller.scrollTop >= maxScroll - 48;
+              if (paths.length) scroller.scrollTop += Math.max(scroller.clientHeight * 0.9, 300);
               return { paths, busy, empty: Boolean(emptyEl) && !busy, maxScroll, atBottom };
             })()
         """.trimIndent()
@@ -328,7 +367,7 @@ private class LibraryReader(
             if (!dialog.isShowing) return@evaluateJavascript
             val data = runCatching { JSONObject(value) }.getOrNull()
             if (page != expected || data == null) {
-                if (++ticks == 28) {
+                if (++ticks >= 28) {
                     if (automatic) { dialog.dismiss(); return@evaluateJavascript }
                     hint.text = "Список не загрузился. Повторите через «Открыть Library»."
                 }
@@ -338,6 +377,12 @@ private class LibraryReader(
             if (page == "/you/library") {
                 result.put("name", data.optString("name"))
                 result.put("avatar", data.optString("avatar"))
+                if (signIn) {
+                    CookieManager.getInstance().flush()
+                    dialog.dismiss()
+                    deliver(result.put("signedIn", true).toString())
+                    return@evaluateJavascript
+                }
                 advance("/you/likes", "Загружаем лайки…")
                 return@evaluateJavascript
             }
@@ -373,9 +418,13 @@ private class LibraryReader(
                 } else {
                     stagnant++
                 }
-                if ((atBottom && !busy && stagnant >= 3) || stagnant >= 7) {
+                if (atBottom && !busy && stagnant >= 3) {
                     finishList(key, nextPath, nextHint)
                 } else {
+                    if (stagnant >= 9) {
+                        finishPartial()
+                        return@evaluateJavascript
+                    }
                     schedule()
                 }
             } else {
@@ -387,12 +436,21 @@ private class LibraryReader(
                 } else {
                     emptyChecks = 0
                 }
-                if (++ticks == 28) {
-                    if (automatic) { dialog.dismiss(); return@evaluateJavascript }
-                    hint.text = "Список не загрузился. Повторите через «Открыть Library»."
+                if (++ticks >= 28) {
+                    finishPartial()
+                    return@evaluateJavascript
                 }
                 schedule()
             }
+        }
+    }
+
+    private fun finishPartial() {
+        result.put("partial", true)
+        if (expected == "/you/likes") {
+            finishList("likes", "/you/sets", "Загружаем плейлисты…")
+        } else {
+            finishList("playlists", null, null)
         }
     }
 }
