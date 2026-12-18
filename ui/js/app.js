@@ -31,6 +31,11 @@ import * as clip from "./clip.js";
 import * as together from "./together.js";
 import * as rescue from "./rescue.js";
 import * as dig from "./dig.js";
+import * as phone from "./phone.js";
+import * as capsule from "./capsule.js";
+import * as wall from "./wall.js";
+import * as remoteControl from "./remote.js";
+import * as match from "./match.js";
 
 const android = /Android/i.test(navigator.userAgent) && !!window.__TAURI__;
 const localLikes = () => JSON.parse(localStorage.getItem("sc.android.likes") || "[]");
@@ -182,7 +187,7 @@ function colorOf(src) {
 const view = $("#view");
 const routes = {
   feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist,
-  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig,
+  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig, match: renderMatch,
 };
 let routeToken = 0;
 
@@ -311,6 +316,35 @@ async function act(fn) {
   catch (e) { toast(explain(e)); return false; }
 }
 
+async function addToPlaylist(t) {
+  const msg = await lists.addDialog(t, async () => { const a = await accountLists(); return [...a.mine, ...a.saved].filter((p) => p.kind !== "system-playlist"); },
+    async (id) => (await loadPlaylist(id)).tracks);
+  // the page behind the dialog may be showing the very list that has changed
+  const r = parseRoute();
+  if (msg && (r.name === "playlists" || (r.name === "playlist" && lists.isLocal(r.arg)))) navigate();
+  return msg;
+}
+
+/** The account's playlists and albums, and the ones it has saved. */
+async function accountLists() {
+  if (state.me.publicOnly) return { mine: [], saved: state.me.sets || [], partly: false };
+  const all = (key, path) => cached(key, async () => {
+    const fetchAll = async () => {
+    let p = await page(path, { linked_partitioning: "1", limit: "50" });
+    const items = [...p.items];
+    for (let n = 0; n < 5 && p.next; n++) { p = await page(p.next); items.push(...p.items); }
+    return { items, next: p.next };
+    };
+    const result = android ? await libraryPage(state.me.id, key, fetchAll) : await fetchAll();
+    return result.items.map(playlistOf).filter(Boolean);
+  });
+  const [own, lib] = await Promise.allSettled([all("own", `/users/${state.me.id}/playlists_without_albums`), all("library", "/me/library/all")]);
+  if (own.status === "rejected" && lib.status === "rejected") throw own.reason;
+  const seen = new Set(), fresh = (p) => !seen.has(pid(p)) && seen.add(pid(p));
+  const list = [...(own.value || []), ...(lib.value || []).filter((p) => p.user?.id === state.me.id)].filter(fresh);
+  return { mine: list, saved: (lib.value || []).filter(fresh), partly: own.status === "rejected" || lib.status === "rejected" };
+}
+
 function trackMenu(t, at) {
   const can = playable(t), link = t.permalink_url;
   const inList = state.ownList && parseRoute().name === "playlist" && parseRoute().arg === state.ownList ? state.ownList : null;
@@ -318,7 +352,7 @@ function trackMenu(t, at) {
     can && { label: "Играть следующим", run: () => { if (player.current) toast("Сыграет следующим"); player.playNext(t); } },
     can && { label: "В конец очереди", run: () => { if (player.current) toast("Добавлено в очередь"); player.enqueue(t); } },
     can && together.inRoom() && { label: "В очередь комнаты", run: () => together.addToRoom(t) },
-    can && { label: "Добавить в плейлист", run: () => act(() => lists.addDialog(t)) },
+    can && { label: "Добавить в плейлист", run: () => act(() => addToPlaylist(t)) },
     inList && { label: "Убрать из этого плейлиста", run: () => act(async () => {
       await lists.removeFrom(inList, t); navigate(); return "Убрано из плейлиста";
     }) },
@@ -601,6 +635,17 @@ function bigHead({ img, collage, kicker, name, sub, getTracks, all, local }) {
   } };
 }
 
+/** Every like as SoundCloud lists it (with its date); stops when the page is left. */
+async function allLikes(token) {
+  const all = [];
+  let p = await likesFirst();
+  for (let n = 0; ; n++) {
+    all.push(...p.items);
+    if (!p.next || n > 60 || token !== routeToken) return all;
+    p = await page(p.next);
+  }
+}
+
 // Folders and forgotten likes ------------------------------------------------
 async function renderLikesTab(tab, token) {
   if (tab === "gone") {
@@ -613,6 +658,7 @@ async function renderLikesTab(tab, token) {
     rescue.render($("#tab-body"), state.me.id, (list) => trackRows(list, registerList(list)), () => token === routeToken);
     return;
   }
+  if (tab === "then") return renderCapsule(token);
   const folder = tab !== "old";
   view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs(tab)}<div id="tab-body">${skeleton()}</div>`;
   await folders.ready;
@@ -623,15 +669,9 @@ async function renderLikesTab(tab, token) {
     if (!f) { location.hash = "#/likes"; return; }
     list = f.tracks.slice(); name = f.name; sub = tracksWord(list.length);
   } else {
-    const all = [];
-    try {
-      let p = await likesFirst();
-      for (let n = 0; ; n++) {
-        all.push(...p.items.map(trackOf).filter(Boolean));
-        if (!p.next || n > 60 || token !== routeToken) break;
-        p = await page(p.next);
-      }
-    } catch (e) { if (token === routeToken) $("#tab-body").innerHTML = failState(e); return; }
+    let all;
+    try { all = (await allLikes(token)).map(trackOf).filter(Boolean); }
+    catch (e) { if (token === routeToken) $("#tab-body").innerHTML = failState(e); return; }
     const recent = await stats.recent(60);
     if (token !== routeToken) return;
     list = taste.shuffle(all.filter((t) => playable(t) && !recent.has(tid(t)))).slice(0, 40);
@@ -652,6 +692,32 @@ async function renderLikesTab(tab, token) {
     if (gone) location.hash = "#/likes"; else navigate();
   }));
 }
+
+/** What sounded and what was liked around this day a month, half a year, a year ago… */
+async function renderCapsule(token) {
+  view.innerHTML = `<div class="page-head">${title("Лайки")}</div>${folders.tabs("then")}<div id="tab-body">${skeleton()}</div>`;
+  let likes = [], failed = null;
+  try { likes = await allLikes(token); } catch (e) { failed = e; }      // what was heard is known offline too
+  const heard = await stats.raw();
+  await folders.ready;
+  if (token !== routeToken) return;
+  $(".like-tabs").outerHTML = folders.tabs("then");
+  const found = capsule.pick(heard, likes.map((x) => ({ at: x.created_at, track: trackOf(x) })), new Date())
+    .map((s) => ({ ...s, tracks: s.tracks.filter((t) => playable(t) && !blocked.has(t)) })).filter((s) => s.tracks.length);
+  const body = $("#tab-body");
+  if (!found.length) {
+    body.innerHTML = failed ? failState(failed) : emptyState("Капсула пока пустая", "Здесь появится то, что вы слушали и лайкали в эти же дни месяц, полгода или год назад.");
+    return;
+  }
+  $(".page-head").remove();
+  const seen = new Set(), all = found.flatMap((s) => s.tracks).filter((t) => !seen.has(tid(t)) && seen.add(tid(t)));
+  const head = bigHead({ collage: all.map((t) => art(t, "t300x300")).filter(Boolean), name: "Капсула времени", sub: "Что вы слушали и лайкали в эти же дни раньше", getTracks: () => all });
+  body.innerHTML = head.html + found.map((s) => {
+    const note = [s.dates, s.heard >= 60 ? `слушали ${fmtLong(s.heard)}` : "", s.liked ? `в лайки попало: ${s.liked}` : ""].filter(Boolean).join(", ");
+    return `<h2 class="section-title">${esc(s.name)}</h2><p class="capsule-note">${esc(note)}</p><ul class="tracks">${trackRows(s.tracks, registerList(s.tracks))}</ul>`;
+  }).join("");
+  head.bind(body);
+}
 view.addEventListener("click", (e) => {
   if (e.target.closest("[data-folder-new]")) folders.create(toast, (id) => { location.hash = `#/likes?f=${id}`; });
 });
@@ -665,6 +731,17 @@ dig.init(player, {
   liked: () => [...state.liked], isLiked, like: (t) => toggleLike(t, null),
   blocked: (t) => blocked.has(t), peaks: peaksFor,
 });
+
+// Two people's tastes ------------------------------------------------------
+function renderMatch(r, token) {
+  view.innerHTML = `<div class="page-head">${title("Совпадение вкусов")}</div><div id="match"></div>`;
+  const box = $("#match"), alive = () => token === routeToken;
+  if (!r.arg) return match.ask(box, state.me, alive, toast);
+  match.show(box, state.me, r.arg, alive, {
+    say: toast, rows: (list) => trackRows(list, registerList(list)),
+    play: (list) => { player.setShuffle(false); player.playList(list, 0); },
+  }).catch((e) => { if (alive()) box.innerHTML = failState(e); });
+}
 
 // Offline ------------------------------------------------------------------
 function renderOffline(r, token) {
@@ -753,23 +830,20 @@ async function renderPlaylists(r, token) {
     return `Создан плейлист «${name}»`;
   }));
   const local = await lists.own();
-  const [own, lib, mix] = await Promise.allSettled([
-    state.me.publicOnly ? {items:[]} : firstPage("own", () => page(`/users/${state.me.id}/playlists_without_albums`, { linked_partitioning: "1", limit: "50" })),
-    state.me.publicOnly ? {items:state.me.sets || []} : firstPage("library", () => page("/me/library/all", { linked_partitioning: "1", limit: "50" })),
-    mixed(),
-  ]);
   if (token !== routeToken) return;
-  if (!local.length && own.status === "rejected" && lib.status === "rejected") { $("#pl-grid").innerHTML = failState(own.reason); return; }
-  if (own.value?.offline || lib.value?.offline) toast("Нет связи. Показаны сохранённые плейлисты.");
-  const mine = own.status === "fulfilled" ? own.value.items.map(playlistOf).filter(Boolean) : [];
-  const mineIds = new Set(mine.map(pid));
-  const saved = (lib.status === "fulfilled" ? lib.value.items : []).map(playlistOf)
-    .filter((p) => p && !mineIds.has(pid(p)) && p.user?.id !== state.me.id);
+  // the lists kept here are shown at once, whatever the network does
+  if (local.length) $("#pl-grid").innerHTML = `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(local)}</div>${skeleton(2)}`;
+  const [acc, mix] = await Promise.allSettled([accountLists(), mixed()]);
+  if (token !== routeToken) return;
+  if (!local.length && acc.status === "rejected") { $("#pl-grid").innerHTML = failState(acc.reason); return; }
+  const { mine, saved, partly } = acc.value || { mine: [], saved: [], partly: true };
+
   $("#pl-grid").innerHTML = !local.length && !mine.length && !saved.length
     ? emptyState("Своих плейлистов пока нет", "Создайте первый кнопкой выше или поставьте лайк чужому на SoundCloud, и он появится здесь. А пока послушайте миксы, которые SoundCloud собрал для вас.")
     : (local.length ? `<h2 class="section-title first">Ваши</h2><div class="shelf">${plCards(local)}</div>` : "") +
       (mine.length ? `<h2 class="section-title${local.length ? "" : " first"}">Ваши на SoundCloud</h2><div class="shelf">${plCards(mine)}</div>` : "") +
-      (saved.length ? `<h2 class="section-title${local.length || mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "");
+      (saved.length ? `<h2 class="section-title${local.length || mine.length ? "" : " first"}">Сохранённые</h2><div class="shelf">${plCards(saved)}</div>` : "") +
+      (partly ? `<p class="tool-note">Часть плейлистов с SoundCloud не загрузилась. Проверьте интернет и откройте раздел ещё раз.</p>` : "");
   if (mix.status === "fulfilled") {
     const keep = ["your-moods", "made-for-you", "artist-stations", "personalized-albums"];
     $("#pl-mixes").innerHTML = shelves((mix.value?.collection || []).filter((s) => keep.includes(selectionKey(s))));
@@ -842,7 +916,8 @@ async function renderUser(r, token) {
       <div class="head-actions">
         <button class="btn btn-signal btn-sm" type="button" data-artist="play">${PLAY_ICON}Слушать</button>
         <button class="btn btn-ghost" type="button" data-artist="shuffle">${SHUFFLE_ICON}Перемешать</button>
-        ${state.me.publicOnly || u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>'}
+        ${state.me.publicOnly || u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>' + `<a class="btn btn-ghost" href="#/match/${esc(u.id)}">Сравнить вкусы</a>`}
+
         <button class="btn btn-ghost" type="button" data-open="${esc(u.permalink_url)}">Открыть на SoundCloud</button>
       </div>
       <div id="a-top">${skeleton(5)}</div><div id="a-sets"></div><div id="a-all"></div>`;
@@ -986,7 +1061,7 @@ async function renderStats(r, token) {
   view.innerHTML = `<div class="page-head page-row">${title("Статистика")}
     <div class="seg" role="radiogroup" aria-label="Период">${[["week", "Неделя"], ["month", "Месяц"], ["all", "Год"]].map(([v, n]) =>
       `<button class="chip" type="button" role="radio" data-period="${v}" aria-checked="${v === statsPeriod}">${n}</button>`).join("")}</div></div><div id="stats"></div>`;
-  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button>');
+  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<a class="btn btn-ghost" href="#/match">Сравнить вкус с другом</a><button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button>');
   $("#recap").addEventListener("click", () => recap.open(toast));
   $(".page-row .seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-period]"); if (!b) return;
@@ -1089,6 +1164,10 @@ function renderSettings() {
           <button ${me.publicOnly ? "hidden" : ""} class="btn btn-ghost" type="button" data-open="${esc(me.permalink_url || "https://soundcloud.com")}">Профиль на SoundCloud</button>
           <button class="btn btn-ink" type="button" id="logout">${me.publicOnly ? "Отключить" : "Выйти"}</button>
         </div>
+        <div class="set-row"><div class="set-text"><b>Телефон</b><span>Войти в SoundClaude на Android по QR-коду, без пароля. Плейлисты, папки и статистика перейдут вместе с вами.</span></div>
+          <button class="btn btn-ghost" type="button" id="phone-connect">Подключить телефон</button></div>
+        <div class="set-row"><div class="set-text"><b>Телефон как пульт</b><span>Музыка играет на компьютере, а очередь, громкость и лайки под рукой на телефоне. Можно продолжить трек на телефоне с той же секунды.</span></div>
+          <button class="btn btn-ghost" type="button" id="remote-connect">Подключить пульт</button></div>
       </section>
       <section class="set-group">
         <h2>Запуск</h2>
@@ -1147,6 +1226,7 @@ function renderSettings() {
           <div class="seg" role="radiogroup" aria-label="Размер интерфейса">${["auto", "100", "115", "130", "150", "175"].map((v) =>
             `<button class="chip" type="button" role="radio" data-zoom="${v}" aria-checked="${zoomPick() === v}">${v === "auto" ? "Авто" : v + "%"}</button>`).join("")}</div></div>
         ${setRow("s-rail", "Панель «Сейчас играет»", "Обложка и очередь треков справа, когда окно достаточно широкое.", pref.rail)}
+        ${setRow("s-wall", "Живые обои", "Визуализатор в цветах обложки на рабочем столе, позади значков. Когда стол закрыт игрой или развёрнутым окном, обои засыпают. Только на главном мониторе.", wall.enabled())}
         ${setRow("s-calm", "Сдержанные анимации", "Без движения букв, вспышек и переходов. Удобно на слабых компьютерах.", pref.calm)}
         ${setRow("s-intro", "Заставка при запуске", "Волна и логотип при каждом открытии окна. Пропускается любой клавишей.", pref.intro)}
       </section>
@@ -1189,6 +1269,7 @@ function renderSettings() {
         const t = player.current || state.hero?.track;
         if (on && t) invoke("overlay_show", { card: overlayCard(t), force: true }).catch((e) => toast(explain(e)));
       }
+      else if (s.id === "s-wall") wall.set(on).catch(() => { s.setAttribute("aria-checked", false); toast("Windows не дала поставить живые обои."); });
       else if (s.id === "s-discord") { pref.set("discord", on); syncDiscord(); }
       else if (s.id === "s-dcover") { pref.set("discordCover", on); syncDiscord(); }
       else if (s.id === "s-dbutton") { pref.set("discordButton", on); syncDiscord(); }
@@ -1232,6 +1313,9 @@ function renderSettings() {
       return;
     }
     if (android && e.target.closest("[data-site]")) { website(e.target.closest("[data-site]").dataset.site); return; }
+    if (e.target.closest("#phone-connect")) return void phone.connect(false);
+    if (e.target.closest("#remote-connect")) return void remoteControl.open();
+
     if (e.target.closest("#logout")) { await invoke("logout").catch(() => {}); signedOut(""); resume.forget(); }
   });
 }
@@ -1309,7 +1393,8 @@ function setLiked(t, on) {
   if (on) state.liked.add(id); else { state.liked.delete(id); rescue.forget(id); }
   saveLiked();
   $$(`.track[data-id="${CSS.escape(id)}"] .t-like`).forEach((b) => b.setAttribute("aria-pressed", on));
-  if (player.current && tid(player.current) === id) { $$(".dock .like-btn, #stage .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); }
+  if (player.current && tid(player.current) === id) { $$(".dock .like-btn, #stage .like-btn").forEach((b) => b.setAttribute("aria-pressed", on)); toMini.np(); remoteControl.push(); }
+
 }
 
 // ---------------------------------------------------------------- player surfaces
@@ -1566,6 +1651,7 @@ function syncVolume() {
     vol.style.setProperty("--v", v * 100 + "%");
     box.classList.toggle("muted", player.muted || player.volume === 0);
   }
+  remoteControl.push();
 }
 for (const vol of $$(".volume input")) vol.addEventListener("input", () => { player.setVolume(+vol.value); syncVolume(); });
 syncVolume();
@@ -1576,7 +1662,14 @@ taste.watch(player);
 player.dj = new Dj(player);
 together.init(player, toast, () => state.me);
 rescue.init(toast);
+wall.init(player);
+remoteControl.init(player, {
+  signedIn: () => !!state.me, isLiked, toast,
+  like: (t) => toggleLike(t, null),
+  volume: (v) => { player.setVolume(v); syncVolume(); },
+});
 const lookForLost = () => { if (state.me && !state.me.publicOnly && navigator.onLine) rescue.scan(state.me.id).catch(() => {}); };
+
 window.__TAURI__?.event.listen("releases-tick", lookForLost);
 stats.watch(player);
 
@@ -1981,6 +2074,13 @@ loginBtn.addEventListener("click", async () => {
     showLoginError(explain(e));
     if (e === "cookie_unreadable" || e === "cookies_locked") showTokenForm(true);
   }
+});
+$("#phone-login").addEventListener("click", async () => {
+  showLoginError("");
+  const me = await phone.connect(true);
+  if (!me) return;
+  if (!calm()) await sweep(loginWave, 650);
+  signedIn(me);
 });
 $("#login-cancel").addEventListener("click", () => invoke("cancel_login"));
 

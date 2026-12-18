@@ -11,11 +11,24 @@ export const ready = invoke("data_load", { name: "folders" }).then((d) => {
 }).catch(() => {});
 const save = () => invoke("data_save", { name: "folders", value: list }).catch(() => {});
 
+/** For the phone: the folders as they are kept, and folders from there. */
+export async function raw() { await ready; return list; }
+export async function merge(other) {
+  await ready;
+  for (const f of Array.isArray(other) ? other : []) {
+    if (!f?.id || !Array.isArray(f.tracks)) continue;
+    const l = list.find((x) => x.id === f.id || x.name === f.name), tracks = f.tracks.filter((t) => t?.id).map(slim);
+    if (!l) list.push({ id: String(f.id), name: String(f.name || "Папка"), tracks });
+    else l.tracks.push(...tracks.filter((t) => !l.tracks.some((x) => tid(x) === tid(t))));
+  }
+  await save();
+}
+
 export const get = (id) => list.find((f) => f.id === id);
 
 export function tabs(current) {
   const chip = (id, name) => `<a class="chip" role="tab" aria-selected="${id === current}" href="#/likes${id ? "?f=" + encodeURIComponent(id) : ""}">${esc(name)}</a>`;
-  return `<nav class="like-tabs" role="tablist">${chip("", "Все")}${chip("old", "Забытые")}${chip("gone", "Пропали")}${list.map((f) => chip(f.id, f.name)).join("")}
+  return `<nav class="like-tabs" role="tablist">${chip("", "Все")}${chip("old", "Забытые")}${chip("then", "Капсула")}${chip("gone", "Пропали")}${list.map((f) => chip(f.id, f.name)).join("")}
     <button class="chip" type="button" data-folder-new>Новая папка</button></nav>`;
 }
 

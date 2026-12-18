@@ -47,6 +47,20 @@ export async function recent(days) {
   return out;
 }
 
+/** For the phone. A day counted on both sides keeps the longer time, so that
+    connecting twice does not add it up twice. */
+export async function raw() { await loading; return data; }
+export async function merge(other) {
+  await loading;
+  for (const [day, l] of Object.entries(other?.days || {})) {
+    if (!/^\d{4}-\d\d-\d\d$/.test(day)) continue;
+    const mine = (data.days[day] ||= {});
+    for (const [id, sec] of Object.entries(l || {})) if (other.tracks?.[id] && sec > 0 && sec <= 86400) mine[id] = Math.max(mine[id] || 0, sec);
+  }
+  for (const [id, t] of Object.entries(other?.tracks || {})) if (t?.id) data.tracks[id] ||= slim(t);
+  await invoke("data_save", { name: "stats", value: data });
+}
+
 export async function clear() { await loading; data = { days: {}, tracks: {} }; await invoke("data_save", { name: "stats", value: data }); }
 
 /** Everything the page shows for "week" | "month" | "all". */

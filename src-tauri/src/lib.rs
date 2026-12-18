@@ -10,7 +10,9 @@ mod linkcard;
 mod offline;
 #[cfg(windows)]
 mod overlay;
+mod pair;
 mod store;
+mod wallpaper;
 
 use api::{Sc, Stream};
 use serde::Serialize;
@@ -388,7 +390,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
-        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "likes-seen" | "releases" | "lastfm-queue" => Ok(sc.dir.join(format!("{name}.json"))),
+        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "likes-seen" | "releases" | "lastfm-queue" | "remote" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }
@@ -540,6 +542,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Sc::new(dir));
+            app.manage(pair::Pair::default());
             app.manage(discord::Discord::new(app.handle().clone()));
             build_tray(app)?;
             // Asks the UI to look for new tracks of followed artists. From
@@ -582,7 +585,7 @@ pub fn run() {
         // Closing hides to the tray; with that off, closing any window quits.
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
-                if w.label() == "overlay" || w.label() == "link" {
+                if ["overlay", "link", "wall"].contains(&w.label()) {
                     return;
                 }
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
@@ -603,6 +606,13 @@ pub fn run() {
             browsers,
             login,
             login_token,
+            wallpaper::wall_set,
+            pair::qr,
+            pair::pair_start,
+            pair::pair_stop,
+            pair::pair_frame,
+            pair::pair_allow,
+            pair::pair_send,
             check_update,
             cancel_login,
             logout,

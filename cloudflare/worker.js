@@ -30,6 +30,9 @@ export class Room {
   constructor(ctx) {
     this.ctx = ctx;
     this.buckets = new WeakMap();
+    // a computer waiting for its remote stays on the line for days: its pings
+    // (exactly this text, see ui/js/remote.js) are answered without waking the room
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
   allowed(ws) {
