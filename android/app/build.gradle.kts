@@ -21,8 +21,8 @@ android {
         applicationId = "app.soundclaude.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 101
-        versionName = "0.10.0"
+        versionCode = 110
+        versionName = "0.11.0"
     }
     signingConfigs {
         if (signing.containsKey("storeFile")) create("release") {
