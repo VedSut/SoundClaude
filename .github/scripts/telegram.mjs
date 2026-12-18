@@ -1,4 +1,6 @@
-// Turns a GitHub release into a post in the Telegram channel.
+// Turns GitHub releases into posts in the Telegram channel. TAG may hold several
+// tags; a release that is no longer the latest gets its date, no sound, and a
+// button to the current version instead of its own old files.
 // DRY=1 prints the post instead of sending it.
 const { TAG, REPO = "VedSut/SoundClaude", GH_TOKEN, TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT, DRY } = process.env;
 const SITE = "https://vedsut.github.io/SoundClaude/";
@@ -18,15 +20,16 @@ function lines(md) {
   for (const raw of md.replace(/\r/g, "").split("\n")) {
     const l = raw.trim(), head = l.match(/^#{1,6}\s+(.+)/);
     if (head) skip = /^Установка/i.test(head[1]);
-    if (skip) continue;
+    if (skip || /^(Установка:|Скачайте `)/.test(l)) continue;
     if (head) out.push("", `<b>${inline(head[1].replace(/\*\*/g, ""))}</b>`);
     else out.push(inline(l.replace(/^[-*]\s+/, "• ")));
   }
   return out;
 }
 
-function post(r) {
-  const top = `<b>${esc(r.name || r.tag_name)}</b>\n\n`;
+function post(r, old) {
+  const day = new Date(r.published_at).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Moscow" });
+  const top = `<b>${esc(r.name || r.tag_name)}</b>\n${old ? `<i>Вышла ${day}</i>\n` : ""}\n`;
   const foot = `\n\nСайт: ${SITE}`, more = `\n\n<a href="${esc(r.html_url)}">Читать дальше на GitHub</a>`;
   const all = lines(r.body || "");
   const build = (n) => top + all.slice(0, n).join("\n").replace(/\n{3,}/g, "\n\n").trim() + (n < all.length ? more : "") + foot;
@@ -35,20 +38,30 @@ function post(r) {
   return build(n);
 }
 
-const gh = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(TAG)}`, { headers: { accept: "application/vnd.github+json", ...(GH_TOKEN && { authorization: `Bearer ${GH_TOKEN}` }) } });
-if (!gh.ok) throw new Error(`GitHub: ${gh.status} for ${TAG}`);
-const release = await gh.json();
-const file = (re) => release.assets.find((a) => re.test(a.name))?.browser_download_url;
-const row = [["Windows", file(/setup\.exe$/)], ["Android", file(/\.apk$/)]].filter(([, url]) => url).map(([text, url]) => ({ text: `Скачать для ${text}`, url }));
-const body = {
-  chat_id: TELEGRAM_CHAT, text: post(release), parse_mode: "HTML", link_preview_options: { is_disabled: true },
-  reply_markup: { inline_keyboard: [row, [{ text: "Сайт", url: SITE }, { text: "GitHub", url: release.html_url }]].filter((x) => x.length) },
-};
+async function github(path) {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/${path}`, { headers: { accept: "application/vnd.github+json", ...(GH_TOKEN && { authorization: `Bearer ${GH_TOKEN}` }) } });
+  if (!r.ok) throw new Error(`GitHub: ${r.status} for ${path}`);
+  return r.json();
+}
 
-if (DRY) console.log(body.text, "\n", JSON.stringify(body.reply_markup), plain(body.text).length);
-else {
-  if (!BOT) throw new Error("No TELEGRAM_BOT_TOKEN secret in the repository");
-  const r = await fetch(`https://api.telegram.org/bot${BOT}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
-  if (!r.ok) throw new Error(`Telegram: ${r.description}`);
-  console.log("posted", r.result.message_id);
+if (!DRY && !BOT) throw new Error("No TELEGRAM_BOT_TOKEN secret in the repository");
+const latest = (await github("latest")).tag_name;
+// all of them are read before the first one is sent: a typo must not leave half a set
+const releases = [];
+for (const tag of TAG.split(/\s+/).filter(Boolean)) releases.push(await github("tags/" + encodeURIComponent(tag)));
+
+for (const [i, r] of releases.entries()) {
+  const old = r.tag_name !== latest;
+  const file = (re) => r.assets.find((a) => re.test(a.name))?.browser_download_url;
+  const row = old ? [{ text: "Скачать последнюю версию", url: SITE + "#download" }]
+    : [["Windows", file(/setup\.exe$/)], ["Android", file(/\.apk$/)]].filter(([, url]) => url).map(([text, url]) => ({ text: `Скачать для ${text}`, url }));
+  const body = {
+    chat_id: TELEGRAM_CHAT, text: post(r, old), parse_mode: "HTML", link_preview_options: { is_disabled: true }, disable_notification: old,
+    reply_markup: { inline_keyboard: [row, [{ text: "Сайт", url: SITE }, { text: "GitHub", url: r.html_url }]].filter((x) => x.length) },
+  };
+  if (DRY) { console.log(body.text, "\n", JSON.stringify(body.reply_markup), plain(body.text).length); continue; }
+  if (i) await new Promise((f) => setTimeout(f, 3500));          // a channel takes about 20 posts a minute
+  const a = await fetch(`https://api.telegram.org/bot${BOT}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+  if (!a.ok) throw new Error(`Telegram, ${r.tag_name}: ${a.description}`);
+  console.log("posted", r.tag_name, a.result.message_id);
 }
