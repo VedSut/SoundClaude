@@ -374,7 +374,7 @@ fun UserPage(id: String) {
                         Wrap {
                             Btn("Слушать", Kind.Signal, icon = Icons.play) { val i = best.indexOfFirst { it.playable }; if (i >= 0) { Player.shuffle(false); Player.playList(best.toList(), i) } }
                             Btn("Перемешать", icon = Icons.shuffle) { Player.playShuffled(best.toList()) }
-                            if (u.id != Account.me?.id) Follow(u)
+                            if (u.id != Account.me?.id) { Follow(u); Btn("Сравнить вкусы") { Nav.go("match", u.id.toString()) } }
                             Btn("На SoundCloud") { openOutside(ctx, u.permalink_url) }
                         }
                     }
@@ -476,6 +476,7 @@ fun MorePage() = PageList {
             Door(Icons.dig, "Раскопки", "Треки, которые почти никто не слышал") { Nav.go("dig") }
             Door(Icons.offline, "Офлайн", if (Offline.tracks.isEmpty()) "Музыка без интернета" else tracksWord(Offline.tracks.size)) { Nav.go("offline") }
             Door(Icons.stats, "Статистика", "Сколько и что вы слушали") { Nav.go("stats") }
+            Door(Icons.heart, "Совпадение вкусов", "Сравнить лайки с другом") { Nav.go("match") }
             Door(Icons.people, "Слушать вместе", "Один трек на одной секунде с другом") { togetherSheet() }
             Door(Icons.phone, "Пульт", "Управлять музыкой на компьютере") { if (Remote.paired) Nav.go("remote") else { Scan.remote = true; Scan.open = true } }
             Door(Icons.computer, "Войти на компьютере", "Отсканировать QR-код с экрана SoundClaude") { Scan.open = true }

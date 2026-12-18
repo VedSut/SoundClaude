@@ -89,6 +89,8 @@ object Scan {
     var open by mutableStateOf(false)
     /** Opened to become the computer's remote, not to sign in. */
     var remote by mutableStateOf(false)
+    /** Opened to read a friend's profile link. */
+    var match by mutableStateOf(false)
 }
 
 private val welcome = signature(64)
@@ -213,7 +215,7 @@ private fun MailLogin(close: () -> Unit) {
 @Composable
 fun ScanPage() {
     val ctx = LocalContext.current
-    fun close() { Pairing.cancel(); Scan.open = false; Scan.remote = false }
+    fun close() { Pairing.cancel(); Scan.open = false; Scan.remote = false; Scan.match = false }
     BackHandler { close() }
     var ok by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var refused by remember { mutableStateOf(false) }
@@ -228,10 +230,11 @@ fun ScanPage() {
                 when (step) {
                     Pairing.Step.Off -> {
                         Title(if (Api.loggedIn) "Наведите на QR-код" else "Войти через компьютер")
-                        T(if (Scan.remote) "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить пульт». На экране появится QR-код." else if (Api.loggedIn) "На компьютере откройте SoundClaude. На экране входа выберите «Войти через телефон»." else "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить телефон». На экране появится QR-код.", color = C.muted)
+                        T(if (Scan.match) "У друга на компьютере: SoundClaude → «Статистика» → «Сравнить вкус с другом»." else if (Scan.remote) "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить пульт». На экране появится QR-код." else if (Api.loggedIn) "На компьютере откройте SoundClaude. На экране входа выберите «Войти через телефон»." else "На компьютере откройте SoundClaude, потом «Настройки» → «Подключить телефон». На экране появится QR-код.", color = C.muted)
                         Box(Modifier.fillMaxWidth().height(380.dp).clip(box(28.dp)).background(Color(0xFF111318)), contentAlignment = Alignment.Center) {
                             if (ok) { Camera {
-                                if (Api.loggedIn && Remote.take(it)) { close(); Nav.go("remote") }
+                                if (Scan.match) { if (Api.linkOf(it) != null) { close(); openMatch(it) } }
+                                else if (Api.loggedIn && Remote.take(it)) { close(); Nav.go("remote") }
                                 else if (PairQr.parse(it) != null) Pairing.start(it)
                             }; Frame() }
                             else if (refused) Column(Modifier.padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {

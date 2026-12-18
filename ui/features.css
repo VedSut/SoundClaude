@@ -253,3 +253,18 @@ dialog.clip[open] { display: flex; gap: 24px; align-items: center; max-width: ca
 .capsule-note { color: var(--muted); font-size: 13.5px; margin: -6px 0 10px; }
 .ph-body .rc-note { color: var(--ink); font-weight: 600; }
 .rc-qr { min-height: 300px; }
+
+/* ---------- two tastes ---------- */
+a.btn { text-decoration: none; }
+.match-ask { display: flex; flex-wrap: wrap; gap: 28px 56px; align-items: flex-start; margin-top: 18px; }
+.match-ask > :first-child { flex: 1 1 340px; max-width: 520px; }
+.match-ask p, .match-wait, .match-none p { color: var(--muted); margin: 0 0 12px; max-width: 56ch; }
+.match-found { margin-top: 12px; }
+.match-mine { width: 240px; }
+.match-mine .ph-qr { margin-bottom: 12px; }
+.match-mine p { font-size: 13.5px; }
+.match-head { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin-top: 18px; }
+.match-head img { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; background: var(--line); }
+.match-n { font: 700 64px/1 var(--display); letter-spacing: -.04em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.match-head h2, .match-none h2 { margin: 0 0 6px; font: 600 20px/1.25 var(--display); color: var(--ink); }
+.match-head p { margin: 0; color: var(--muted); }

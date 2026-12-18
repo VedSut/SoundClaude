@@ -34,6 +34,7 @@ import * as phone from "./phone.js";
 import * as capsule from "./capsule.js";
 import * as wall from "./wall.js";
 import * as remoteControl from "./remote.js";
+import * as match from "./match.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -181,7 +182,7 @@ function colorOf(src) {
 const view = $("#view");
 const routes = {
   feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist,
-  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig,
+  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig, match: renderMatch,
 };
 let routeToken = 0;
 
@@ -703,6 +704,17 @@ dig.init(player, {
   blocked: (t) => blocked.has(t), peaks: peaksFor,
 });
 
+// Two people's tastes ------------------------------------------------------
+function renderMatch(r, token) {
+  view.innerHTML = `<div class="page-head">${title("Совпадение вкусов")}</div><div id="match"></div>`;
+  const box = $("#match"), alive = () => token === routeToken;
+  if (!r.arg) return match.ask(box, state.me, alive, toast);
+  match.show(box, state.me, r.arg, alive, {
+    say: toast, rows: (list) => trackRows(list, registerList(list)),
+    play: (list) => { player.setShuffle(false); player.playList(list, 0); },
+  }).catch((e) => { if (alive()) box.innerHTML = failState(e); });
+}
+
 // Offline ------------------------------------------------------------------
 function renderOffline(r, token) {
   view.innerHTML = `<div class="page-head">${title("Офлайн")}</div>`;
@@ -869,7 +881,7 @@ async function renderUser(r, token) {
       <div class="head-actions">
         <button class="btn btn-signal btn-sm" type="button" data-artist="play">${PLAY_ICON}Слушать</button>
         <button class="btn btn-ghost" type="button" data-artist="shuffle">${SHUFFLE_ICON}Перемешать</button>
-        ${u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>'}
+        ${u.id === state.me.id ? "" : '<button class="btn btn-ghost" type="button" id="follow" aria-pressed="false" disabled>Подписаться</button>' + `<a class="btn btn-ghost" href="#/match/${esc(u.id)}">Сравнить вкусы</a>`}
         <button class="btn btn-ghost" type="button" data-open="${esc(u.permalink_url)}">Открыть на SoundCloud</button>
       </div>
       <div id="a-top">${skeleton(5)}</div><div id="a-sets"></div><div id="a-all"></div>`;
@@ -1004,7 +1016,7 @@ async function renderStats(r, token) {
   view.innerHTML = `<div class="page-head page-row">${title("Статистика")}
     <div class="seg" role="radiogroup" aria-label="Период">${[["week", "Неделя"], ["month", "Месяц"], ["all", "Год"]].map(([v, n]) =>
       `<button class="chip" type="button" role="radio" data-period="${v}" aria-checked="${v === statsPeriod}">${n}</button>`).join("")}</div></div><div id="stats"></div>`;
-  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button>');
+  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<a class="btn btn-ghost" href="#/match">Сравнить вкус с другом</a><button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button>');
   $("#recap").addEventListener("click", () => recap.open(toast));
   $(".page-row .seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-period]"); if (!b) return;

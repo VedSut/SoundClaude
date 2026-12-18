@@ -4,6 +4,24 @@ import assert from "node:assert/strict";
 import { pick, back } from "../ui/js/capsule.js";
 import { keyOf, seal, open } from "../ui/js/seal.js";
 
+// match.js and what it needs reach for the page's window as they load
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+const { compare, blend } = await import("../ui/js/match.js");
+
+test("two tastes", () => {
+  const t = (id, user, genre) => ({ id, genre, user: { id: user, username: "u" + user } });
+  const a = [t(1, 1, "x"), t(2, 2, "x"), t(3, 3, "y")], b = [t(1, 1, "x"), t(4, 2, "x"), t(5, 4, "z")];
+  assert.equal(compare(a, a).percent, 100);
+  assert.equal(compare(a, [t(9, 9, "q")]).percent, 0);
+  assert.equal(compare([], b).percent, 0);
+  const r = compare(a, b);
+  assert.equal(r.percent, 92); // also in MatchTest.kt
+  assert.deepEqual([r.tracks.map((x) => x.id), r.artists.map((x) => x.user.id)], [[1], [1, 2]]);
+  assert.deepEqual(blend(a, b, r).map((x) => x.id), [1, 2, 4, 3, 5]);
+  assert.equal(blend(a, b, r, 3).length, 3);
+});
+
 const track = (id) => ({ id, title: "t" + id });
 const ids = (s) => s.tracks.map((t) => t.id);
 
