@@ -268,3 +268,28 @@ a.btn { text-decoration: none; }
 .match-n { font: 700 64px/1 var(--display); letter-spacing: -.04em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .match-head h2, .match-none h2 { margin: 0 0 6px; font: 600 20px/1.25 var(--display); color: var(--ink); }
 .match-head p { margin: 0; color: var(--muted); }
+
+/* ---------- the year, friends' radio ---------- */
+.recap-year img { display: block; margin: 0 auto; }
+.recap-year img { aspect-ratio: 9 / 16; height: min(62vh, 640px); }
+.recap-nav { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.radio-friends { max-width: 760px; }
+.radio-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.radio-row .set-text { flex: 1; min-width: 0; }
+.radio-row .set-text b, .radio-row .set-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-face, .radio-art { width: 48px; height: 48px; flex: none; border-radius: 50%; object-fit: cover; background: var(--line); }
+.radio-art { border-radius: 10px; }
+.radio-friends .tg-join { margin-top: 14px; align-items: center; }
+.radio-friends .tg-join input { box-sizing: border-box; flex: 1; min-width: 0; height: 44px; padding: 0 18px; border: 1.5px solid var(--line); border-radius: 999px;
+  background: var(--raised); color: var(--ink); font: 500 15px var(--body, inherit); text-transform: none; outline: none; }
+.radio-friends .tg-join input:focus { border-color: var(--signal); }
+.radio-row .btn:disabled { background: var(--line); color: var(--muted); cursor: default; box-shadow: none; }
+.stat-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.radio-note { color: var(--muted); font-size: 13.5px; margin: 8px 0 0; }
+.radio-mine { margin-top: 28px; }
+.radio-code { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; padding: 14px 0; }
+.radio-code > :last-child { flex: 1 1 260px; }
+.radio-code p { margin: 0 0 12px; line-height: 1.5; }
+.radio-qr { width: 220px; min-height: 220px; }
+.radio-qr .ph-qr { margin: 0; }
+.radio-acts { display: flex; flex-wrap: wrap; gap: 10px; }

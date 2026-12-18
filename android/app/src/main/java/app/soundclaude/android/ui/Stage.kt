@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,8 +71,11 @@ import app.soundclaude.android.features.Pictures
 import app.soundclaude.android.features.Recap
 import app.soundclaude.android.features.Say
 import app.soundclaude.android.features.Sleep
+import app.soundclaude.android.core.ScError
+import app.soundclaude.android.features.Account
 import app.soundclaude.android.features.Stats
 import app.soundclaude.android.features.Together
+import app.soundclaude.android.features.Year
 import app.soundclaude.android.features.Tones
 import app.soundclaude.android.features.act
 import app.soundclaude.android.service.Overlay
@@ -319,7 +324,10 @@ fun toneSheet() = Sheets.show {
 fun togetherSheet() = Sheets.show {
     val ctx = LocalContext.current
     T("Слушать вместе", Type.big, C.ink, modifier = Modifier.padding(bottom = 8.dp))
-    if (Together.open) {
+    if (Together.tuned.isNotEmpty()) {
+        T("Сейчас играет радио друга: ${Together.friend}. Чтобы создать комнату, сначала выключите его.", color = C.muted, modifier = Modifier.padding(bottom = 14.dp))
+        Btn("Выключить радио", modifier = Modifier.fillMaxWidth()) { Together.untune() }
+    } else if (Together.open) {
         T("Код комнаты. Отправьте его другу:", color = C.muted)
         T(Together.room, Type.page, C.ink, modifier = Modifier.padding(vertical = 10.dp).press { copy(ctx, Together.room, "Код скопирован") })
         T(if (Together.peers > 1) "Слушают: ${Together.peers}" else "Пока вы здесь одни", color = C.muted)
@@ -388,6 +396,35 @@ fun clipSheet(ctx: Context) {
                 catch (e: Throwable) { android.util.Log.w("SoundClaude", "clip", e); note = "Не получилось сделать видео. ${if (codeOf(e) in setOf("network", "no_stream")) explain(codeOf(e)) else "Попробуйте другой кусок."}" }
                 part = -1f
             }
+        }
+    }
+}
+
+private fun png(p: android.graphics.Bitmap): (java.io.OutputStream) -> Unit = { p.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+
+fun yearSheet(ctx: Context) = Sheets.show {
+    val year = Year.of(java.time.LocalDate.now())
+    var pages by remember { mutableStateOf<List<android.graphics.Bitmap>?>(null) }
+    var alone by remember { mutableStateOf(false) }          // the likes did not load
+    LaunchedEffect(Unit) {
+        val likes = try { Account.me?.let { Year.likes(it.id, year) } } catch (_: ScError) { null }
+        alone = likes == null
+        pages = Year.draw(ctx, Year.count(Stats.snapshot(), likes ?: emptyList(), year))
+    }
+    T("Итоги $year года", Type.big, C.ink, modifier = Modifier.padding(bottom = 12.dp))
+    val p = pages
+    if (p == null) { T("Собираю…", color = C.muted); Waiting() }
+    else if (p.isEmpty()) T(if (alone) "Не удалось загрузить лайки. Проверьте интернет." else "Пока мало данных для итогов. Послушайте что-нибудь.", color = C.muted)
+    else {
+        if (alone) T("Лайки не загрузились, итоги собраны без них.", Type.small, C.muted, modifier = Modifier.padding(bottom = 8.dp))
+        val at = rememberPagerState { p.size }
+        HorizontalPager(at, Modifier.fillMaxWidth().height(440.dp), pageSpacing = 12.dp) { i ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(p[i].asImageBitmap(), "Итоги $year года, карточка ${i + 1} из ${p.size}", Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(box(20.dp))) }
+        }
+        T("${at.currentPage + 1} из ${p.size}", Type.small, C.muted, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+            Btn("Сохранить все", Kind.Ink, Modifier.weight(1f)) { act { p.forEachIndexed { i, b -> Pictures.save(ctx, "soundclaude-$year-${i + 1}.png", false, png(b)) }; "Сохранено в галерею, альбом SoundClaude" } }
+            Btn("Поделиться", Kind.Signal, Modifier.weight(1f)) { act { val i = at.currentPage; Pictures.share(ctx, Pictures.save(ctx, "soundclaude-$year-${i + 1}.png", false, png(p[i])), "image/png"); null } }
         }
     }
 }

@@ -34,6 +34,7 @@ import * as phone from "./phone.js";
 import * as capsule from "./capsule.js";
 import * as wall from "./wall.js";
 import * as remoteControl from "./remote.js";
+import * as radio from "./radio.js";
 import * as match from "./match.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -182,7 +183,7 @@ function colorOf(src) {
 const view = $("#view");
 const routes = {
   feed: renderFeed, likes: renderLikes, playlists: renderPlaylists, playlist: renderPlaylist,
-  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig, match: renderMatch,
+  search: renderSearch, offline: renderOffline, user: renderUser, stats: renderStats, settings: renderSettings, dig: renderDig, match: renderMatch, radio: renderRadio,
 };
 let routeToken = 0;
 
@@ -715,6 +716,11 @@ function renderMatch(r, token) {
   }).catch((e) => { if (alive()) box.innerHTML = failState(e); });
 }
 
+function renderRadio(r, token) {
+  view.innerHTML = `<div class="page-head">${title("Радио друзей")}</div><div id="radio"></div>`;
+  radio.show($("#radio"), () => token === routeToken, setRow);
+}
+
 // Offline ------------------------------------------------------------------
 function renderOffline(r, token) {
   view.innerHTML = `<div class="page-head">${title("Офлайн")}</div>`;
@@ -1016,8 +1022,14 @@ async function renderStats(r, token) {
   view.innerHTML = `<div class="page-head page-row">${title("Статистика")}
     <div class="seg" role="radiogroup" aria-label="Период">${[["week", "Неделя"], ["month", "Месяц"], ["all", "Год"]].map(([v, n]) =>
       `<button class="chip" type="button" role="radio" data-period="${v}" aria-checked="${v === statsPeriod}">${n}</button>`).join("")}</div></div><div id="stats"></div>`;
-  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<a class="btn btn-ghost" href="#/match">Сравнить вкус с другом</a><button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button>');
+  $(".page-row .seg").insertAdjacentHTML("beforebegin", '<div class="stat-acts"><a class="btn btn-ghost" href="#/match">Сравнить вкус с другом</a><button class="btn btn-signal btn-sm" type="button" id="recap">Карточка месяца</button><button class="btn btn-signal btn-sm" type="button" id="recap-year">Итоги года</button></div>');
   $("#recap").addEventListener("click", () => recap.open(toast));
+  $("#recap-year").addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true; b.textContent = "Собираю…";
+    try { await recap.openYear(state.me.id, toast); } catch (err) { toast(explain(err)); }
+    b.disabled = false; b.textContent = "Итоги года";
+  });
   $(".page-row .seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-period]"); if (!b) return;
     statsPeriod = b.dataset.period;
@@ -1594,6 +1606,7 @@ player.dj = new Dj(player);
 together.init(player, toast, () => state.me);
 rescue.init(toast);
 wall.init(player);
+radio.init(player, { toast, user: () => state.me, ask: lists.ask });
 remoteControl.init(player, {
   signedIn: () => !!state.me, isLiked, toast,
   like: (t) => toggleLike(t, null),

@@ -56,3 +56,15 @@ test("sealed as on the phone", async () => {
   await assert.rejects(open(key, "phone", text));
   await assert.rejects(open(key, "pc", text.slice(0, 20) + (text[20] === "A" ? "B" : "A") + text.slice(21)));
 });
+
+// the same numbers stand in android/…/YearTest.kt
+const { count, yearOf } = await import("../ui/js/year.js");
+test("the year counted", () => {
+  const t = (id, user) => ({ id, title: "t" + id, user: { id: user, username: "u" + user } });
+  const stats = { days: { "2025-12-31": { 1: 999 }, "2026-03-05": { 1: 100, 2: 50 }, "2026-12-14": { 2: 300, 9: 70 } }, tracks: { 1: t(1, 1), 2: t(2, 2) } };
+  const likes = [["2026-06-01T10:00:00Z", t(5, 7)], ["2026-06-02T10:00:00Z", t(6, 7)], ["2026-06-03T10:00:00Z", null], ["2025-06-01T10:00:00Z", t(8, 8)]].map(([at, track]) => ({ at, track }));
+  const y = count(stats, likes, 2026);
+  assert.deepEqual([y.sec, y.months[2], y.months[11], y.since, y.best.day, y.liked, y.loved.user.id, y.loved.n], [450, 150, 300, "2026-03-05", "2026-12-14", 3, 7, 2]);
+  assert.deepEqual([y.tracks.map((x) => x.track.id), y.artists.map((x) => x.user.id)], [[2, 1], [2, 1]]);
+  assert.deepEqual([yearOf(new Date(2027, 0, 5)), yearOf(new Date(2026, 11, 18))], [2026, 2026]);
+});
