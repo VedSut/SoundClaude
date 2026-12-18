@@ -275,7 +275,9 @@ object Update {
                 }
             }
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            // not ACTION_VIEW: with a file manager on the phone that asks which app should open the file
+            @Suppress("DEPRECATION")
+            ctx.startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
             null
         } finally { busy = "" }

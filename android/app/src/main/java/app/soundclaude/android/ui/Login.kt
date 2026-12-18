@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -160,7 +161,10 @@ private fun MailLogin(close: () -> Unit) {
         val tried = HashSet<String>()
         while (true) {
             delay(900)
-            val t = CookieManager.getInstance().getCookie("https://soundcloud.com")?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("oauth_token=") }?.substringAfter("=") ?: continue
+            // the phone gets the mobile site: its cookie may sit on m.soundcloud.com only
+            val t = listOf("https://soundcloud.com", "https://m.soundcloud.com").firstNotNullOfOrNull { u ->
+                CookieManager.getInstance().getCookie(u)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("oauth_token=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }
+            } ?: continue
             if (!tried.add(t)) continue
             note = "Вхожу…"
             signIn(t) { bad -> if (bad == null) shut() else note = explain(bad) }
@@ -174,12 +178,23 @@ private fun MailLogin(close: () -> Unit) {
         AndroidView({ ctx ->
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                // "Continue with Google/Apple/Facebook" opens a popup; without multi-window support the WebView
+                // loaded it in place of the sign-in page, so the e-mail form was gone after one tap on Google
+                settings.setSupportMultipleWindows(true); settings.javaScriptCanOpenWindowsAutomatically = true
+                webChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(view: WebView, dialog: Boolean, user: Boolean, msg: android.os.Message): Boolean {
+                        note = "Google и Apple не пускают во встроенные окна. Введите почту и пароль SoundCloud или войдите через компьютер."
+                        return false
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest): Boolean {
                         val host = r.url.host ?: ""
                         if (r.url.scheme != "https") return true
-                        if (host.endsWith("google.com") && "recaptcha" !in (r.url.path ?: "")) {
-                            note = "Google не пускает сюда. Введите почту и пароль SoundCloud или войдите через компьютер."
+                        if ((host.endsWith("google.com") && "recaptcha" !in (r.url.path ?: "")) || host.endsWith("apple.com") || host.endsWith("facebook.com")) {
+                            note = "Google и Apple не пускают во встроенные окна. Введите почту и пароль SoundCloud или войдите через компьютер."
+                            // a blocked redirect can leave the form half-way: start the page again
+                            if (r.isForMainFrame && view.url?.contains("soundcloud.com") != true) view.loadUrl("https://soundcloud.com/signin")
                             return true
                         }
                         return false
