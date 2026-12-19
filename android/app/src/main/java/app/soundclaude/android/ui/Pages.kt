@@ -475,6 +475,8 @@ fun MorePage() = PageList {
         Column(Modifier.padding(12.dp).clip(box(26.dp)).background(C.surface).padding(vertical = 6.dp)) {
             Door(Icons.dig, "Раскопки", "Треки, которые почти никто не слышал") { Nav.go("dig") }
             Door(Icons.offline, "Офлайн", if (Offline.tracks.isEmpty()) "Музыка без интернета" else tracksWord(Offline.tracks.size)) { Nav.go("offline") }
+            Door(Icons.shuffle, "Микс в дорогу", "15, 30 или 60 минут скачанной музыки") { journeyMenu() }
+            Door(Icons.check, "Любимые моменты", "Вернуться к любимой секунде трека") { momentsMenu() }
             Door(Icons.stats, "Статистика", "Сколько и что вы слушали") { Nav.go("stats") }
             Door(Icons.heart, "Совпадение вкусов", "Сравнить лайки с другом") { Nav.go("match") }
             Door(Icons.radio, "Радио друзей", "Что друзья слушают прямо сейчас") { Nav.go("radio") }
@@ -496,6 +498,7 @@ fun OfflinePage() {
     val list = Offline.tracks
     PageList {
         item("back") { BackRow() }
+        if (list.isNotEmpty()) item("journey") { Door(Icons.shuffle, "Микс в дорогу", "Подборка по времени из скачанных треков") { journeyMenu() } }
         if (list.isEmpty()) item("e") { PageTitle("Офлайн"); Empty("Здесь будут треки, которые играют без интернета", "Откройте меню у трека (три точки) и нажмите «Сохранить офлайн». Плейлист или лайки можно сохранить целиком кнопкой в их шапке.") }
         else { item("head") { BigHead(list.map { it.art("t300x300") }.filter { it.isNotEmpty() }.take(4), "Офлайн", "${tracksWord(list.size)}, ${maxOf(1, Offline.size / 1048576)} МБ") { list } }; tracks(list, "of") }
     }

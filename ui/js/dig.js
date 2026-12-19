@@ -89,9 +89,10 @@ function move(like) {
   leaving = t;
   remember(t);
   if (like && !h.isLiked(t)) h.like(t);
-  const card = root.querySelector(".dig-card");
+  const owner = root;
+  const card = owner.querySelector(".dig-card");
   const go = () => {
-    if (deck[at] !== t) return;
+    if (root !== owner || !owner.isConnected || deck[at] !== t) return;
     if (at + 1 < deck.length) play(at + 1);
     else { player.pause(); ours = null; deck = []; more(); }
   };

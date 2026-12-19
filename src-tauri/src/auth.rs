@@ -22,7 +22,7 @@ pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<serde_json::Value, S
 }
 
 /// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
-fn clean_token(raw: &str) -> Option<String> {
+pub(crate) fn clean_token(raw: &str) -> Option<String> {
     let trim = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\u{feff}' | '\u{200b}');
     let raw = raw.trim_matches(trim);
     let field = raw.split(';').find_map(|part| {
@@ -168,6 +168,8 @@ pub fn default_browser() -> Option<&'static str> {
 }
 
 pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
+    static LOGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _login = LOGIN.try_lock().map_err(|_| "login_busy")?;
     let list = browsers();
     let wanted = browser
         .filter(|s| !s.is_empty())
@@ -180,8 +182,10 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
     let (tx, mut rx) = oneshot::channel::<()>();
     *sc.cancel_login.lock().unwrap() = Some(tx);
     let result = run(sc, &b, &sc.dir, &mut rx).await;
+    let was_cancelled = cancelled(&mut rx);
     sc.cancel_login.lock().unwrap().take();
     let token = result?;
+    if was_cancelled { return Err("cancelled".into()); }
     sc.set_session(Some(Session { oauth_token: token })).await
 }
 
@@ -230,7 +234,7 @@ async fn run(sc: &Sc, b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<(
         tokio::time::sleep(Duration::from_millis(1000)).await;
         match read_profile(b, tmp_base).await {
             Found::Token(t) if rejected.as_deref() != Some(t.as_str()) => {
-                if sc.token_works(&t).await.unwrap_or(true) {
+                if sc.token_works(&t).await? {
                     return Ok(t);
                 }
                 rejected = Some(t);

@@ -2,7 +2,7 @@
 // Only "which track, playing or not, what second" goes through the server (see
 // cloudflare/worker.js); everybody streams the music from SoundCloud themselves.
 
-import { esc, get, tid } from "./api.js";
+import { esc, get, tid, playable } from "./api.js";
 import { slim } from "./resume.js";
 import * as plus from "./roomplus.js";
 import { keyOf, open as unseal, unb64 } from "./seal.js";
@@ -94,7 +94,7 @@ async function apply() {
       if (incoming || !ws) continue;
       if (player.asleep || held) continue;  // the sleep timer stopped us: the room plays on without us
 
-      if (!track) { cant(m); continue; }
+      if (!track || !playable(track)) { player.pause(); cant(m); continue; }
       const dur = (track.duration || 0) / 1000;
       let at = where(m);
       // Stale room state past the track's end must not seek to duration - 0.25s and die at once.

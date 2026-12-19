@@ -40,6 +40,7 @@ use tauri_plugin_updater::UpdaterExt;
 /// Closing a window hides SoundClaude to the tray instead of quitting (setting).
 #[cfg(windows)]
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static WINDOW_DECIDED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 const MINI_W: f64 = 460.0;
@@ -209,6 +210,10 @@ fn park(w: &WebviewWindow, hidden: bool) {
 /// away from whatever is in front, which in a game means losing control.
 #[cfg(windows)]
 fn park_with(w: &WebviewWindow, hidden: bool, activate: bool) {
+    if matches!(w.label(), "main" | "mini") {
+        WINDOW_DECIDED.store(true, Ordering::Relaxed);
+        if hidden && w.label() == "mini" { let _ = w.app_handle().emit("mini-hidden", ()); }
+    }
     #[cfg(windows)]
     let quiet = |shown: bool| {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
@@ -576,7 +581,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
                 let shown = |l: &str| handle.get_webview_window(l).and_then(|w| w.is_visible().ok()).unwrap_or(false);
-                if !shown("main") && !shown("mini") {
+                if !WINDOW_DECIDED.load(Ordering::Relaxed) && !shown("main") && !shown("mini") {
                     let _ = show_main(handle.clone());
                 }
             });

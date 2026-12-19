@@ -94,7 +94,10 @@ object Player {
     var onError: (String) -> Unit = {}
 
     private val listeners = HashMap<Ev, MutableList<() -> Unit>>()
-    fun on(vararg ev: Ev, fn: () -> Unit) = ev.forEach { listeners.getOrPut(it) { mutableListOf() }.add(fn) }
+    fun on(vararg ev: Ev, fn: () -> Unit): () -> Unit {
+        ev.forEach { listeners.getOrPut(it) { mutableListOf() }.add(fn) }
+        return { ev.forEach { listeners[it]?.remove(fn) }; Unit }
+    }
     private fun emit(ev: Ev) {
         when (ev) {
             Ev.State -> { playing = attached && deck.playing; tick() }
@@ -102,7 +105,7 @@ object Player {
             Ev.Seek -> seeks++
             else -> {}
         }
-        listeners[ev]?.forEach { it() }
+        listeners[ev]?.toList()?.forEach { it() }
     }
 
     fun init(app: Context) {
@@ -226,12 +229,16 @@ object Player {
 
     // ------------------------------------------------------------ queue
     /** Plays [list] from track [i]; [seek] is a 0..1 position in it. */
-    fun playList(list: List<Track>, i: Int, seek: Float? = null, from: Any? = null) {
+    var finiteQueue = false
+        private set
+
+    fun playList(list: List<Track>, i: Int, seek: Float? = null, from: Any? = null, finite: Boolean = false) {
         val t = list.getOrNull(i) ?: return
+        finiteQueue = finite
         source = from
         queue = list.map { QItem(it) }.toMutableList()
         original = null
-        val k = if (shuffle) mix(i) else i
+        val k = if (shuffle && !finite) mix(i) else i
         playIndex(k, at = (seek ?: 0f) * t.seconds)
     }
 
@@ -343,7 +350,8 @@ object Player {
         emit(Ev.Track); emit(Ev.State); emit(Ev.Time)
     }
 
-    fun restore(list: List<QItem>, i: Int, at: Double) {
+    fun restore(list: List<QItem>, i: Int, at: Double, finite: Boolean = false) {
+        finiteQueue = finite
         source = null
         queue = list.toMutableList()
         original = if (shuffle) list.toMutableList() else null
@@ -351,6 +359,7 @@ object Player {
     }
 
     fun playIndex(i: Int, at: Double = 0.0, auto: Boolean = false, flowing: Boolean = false) {
+        if (!auto) failures = 0
         val q = queue.getOrNull(i) ?: return
         if (!q.track.playable) { onError("no_stream"); return }
         park(i, at, flowing)
@@ -426,6 +435,7 @@ object Player {
     /** Runs while playing: loads the next track ahead, then hands over on time. */
     private fun prepare() {
         val cur = current ?: return
+        if (duration <= 0.0 || !duration.isFinite()) return
         if (!attached || startAt != null || loop?.b != null || hold) return
         val left = (duration - time) / rate
         val auto = repeat != "one" && !stopAfter && !follow
@@ -528,9 +538,10 @@ object Player {
             return
         }
         if (auto && follow) return
-        if (auto && repeat == "one" && failures == 0) { setTime(0.0); play(); return }
+        if (auto && !finiteQueue && repeat == "one" && failures == 0) { setTime(0.0); play(); return }
         val up = upcoming(1).firstOrNull()
         if (up != null) { playIndex(up, auto = auto, flowing = flowing); return }
+        if (finiteQueue) { pause(); emit(Ev.State); return }
         main.launch(now) {
             val mine = token
             refill?.invoke()
@@ -580,6 +591,7 @@ object Player {
     private fun setDuck(on: Boolean) { val k = if (on) 0.25f else 1f; if (k != duck) { duck = k; applyVolume(if (on) 0.12f else 0.5f) } }
 
     fun stop() {
+        finiteQueue = false
         token++
         starting?.cancel()
         clearLoop()

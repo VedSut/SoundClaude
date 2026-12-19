@@ -1807,6 +1807,7 @@ function setStage(open) {
   stage.style.pointerEvents = open ? "" : "none";     // closing: clicks go to the page already
   if (open) {
     stage.hidden = false;
+    stageWave.setProgress(player.progress);
     comments.load(); lyrics.refresh(); viz.kick();
     bar.wake();
   }

@@ -33,7 +33,7 @@ struct Stored {
 }
 
 #[cfg(windows)]
-fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+pub(crate) fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
     let sealed = crate::auth::seal(&s.oauth_token).ok_or("session_seal")?;
     store::save(path, &Stored { sealed, ..Default::default() })
 }
@@ -56,7 +56,7 @@ fn load_session(path: &std::path::Path) -> Option<Session> {
 
 /// On Android, app_data_dir lives inside the app's UID-isolated FBE storage.
 #[cfg(not(windows))]
-fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+pub(crate) fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
     store::save(path, s)?;
     #[cfg(unix)]
     {

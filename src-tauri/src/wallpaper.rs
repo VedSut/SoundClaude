@@ -9,10 +9,12 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 static ON: AtomicBool = AtomicBool::new(false);
 static WATCHED: AtomicBool = AtomicBool::new(false);
+static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // async: creating a window from a synchronous command deadlocks on Windows
 #[tauri::command]
 pub async fn wall_set(app: AppHandle, on: bool) -> Result<(), String> {
+    let _change = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
     ON.store(on, Ordering::SeqCst);
     if !on {
         if let Some(w) = app.get_webview_window("wall") {
@@ -73,6 +75,7 @@ fn watch(app: AppHandle) {
     let (mut covered, mut place) = (None, None);
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
+        let _change = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
         if !ON.load(Ordering::SeqCst) {
             (covered, place) = (None, None);
             continue;

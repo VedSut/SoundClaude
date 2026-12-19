@@ -70,15 +70,16 @@ export async function create(title, tracks = [], from = "") {
   return id;
 }
 export async function addTo(id, t) {
+  await loaded;
   const l = find(id);
   if (l.tracks.some((x) => x.id === t.id)) return false;
   l.tracks.push(slim(t));
   await save();
   return true;
 }
-export async function removeFrom(id, t) { const l = find(id); l.tracks = l.tracks.filter((x) => x.id !== t.id); await save(); }
-export async function rename(id, title) { find(id).title = title; await save(); }
-export async function remove(id) { mine = mine.filter((x) => x.id !== id); await save(); }
+export async function removeFrom(id, t) { await loaded; const l = find(id); l.tracks = l.tracks.filter((x) => x.id !== t.id); await save(); }
+export async function rename(id, title) { await loaded; find(id).title = title; await save(); }
+export async function remove(id) { await loaded; mine = mine.filter((x) => x.id !== id); await save(); }
 
 const nameField = (v = "") => `<input class="field" name="title" maxlength="100" required autofocus autocomplete="off" placeholder="Название" aria-label="Название" value="${esc(v)}">`;
 
