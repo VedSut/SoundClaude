@@ -477,6 +477,7 @@ fun MorePage() = PageList {
             Door(Icons.offline, "Офлайн", if (Offline.tracks.isEmpty()) "Музыка без интернета" else tracksWord(Offline.tracks.size)) { Nav.go("offline") }
             Door(Icons.stats, "Статистика", "Сколько и что вы слушали") { Nav.go("stats") }
             Door(Icons.heart, "Совпадение вкусов", "Сравнить лайки с другом") { Nav.go("match") }
+            Door(Icons.radio, "Радио друзей", "Что друзья слушают прямо сейчас") { Nav.go("radio") }
             Door(Icons.people, "Слушать вместе", "Один трек на одной секунде с другом") { togetherSheet() }
             Door(Icons.phone, "Пульт", "Управлять музыкой на компьютере") { if (Remote.paired) Nav.go("remote") else { Scan.remote = true; Scan.open = true } }
             Door(Icons.computer, "Войти на компьютере", "Отсканировать QR-код с экрана SoundClaude") { Scan.open = true }
@@ -511,12 +512,12 @@ fun StatsPage() {
             BackRow(); PageTitle("Статистика")
             Chips { for ((v, n) in listOf("week" to "Неделя", "month" to "Месяц", "all" to "Год")) Chip(n, period.value == v) { period.value = v } }
         }
-        if (s.total < 30) { item { Empty("Здесь появится ваша музыка", "Слушайте как обычно. SoundClaude посчитает время, любимых исполнителей и треки. Всё хранится только на этом телефоне.") }; return@PageList }
+        if (s.total < 30) { item { Empty("Здесь появится ваша музыка", "Слушайте как обычно. SoundClaude посчитает время, любимых исполнителей и треки. Всё хранится только на этом телефоне."); Box(Modifier.padding(horizontal = 16.dp)) { Btn("Итоги года", Kind.Signal) { yearSheet(ctx) } } }; return@PageList }
         item("sum") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 22.dp), Arrangement.spacedBy(26.dp)) {
                 Stat(fmtLong(s.total), "слушали"); Stat("${s.tracks.size}", plural(s.tracks.size.toLong(), "трек", "трека", "треков")); Stat("${s.artists.size}", plural(s.artists.size.toLong(), "исполнитель", "исполнителя", "исполнителей"))
             }
-            Box(Modifier.padding(horizontal = 16.dp)) { Btn("Карточка месяца", Kind.Signal) { recapSheet(ctx) } }
+            Wrap(Modifier.padding(horizontal = 16.dp)) { Btn("Итоги года", Kind.Signal) { yearSheet(ctx) }; Btn("Карточка месяца") { recapSheet(ctx) } }
             Section(if (period.value == "all") "Время по месяцам" else "Время по дням"); Chart(s.bars)
             Section("Любимые исполнители"); val sec = s.artists.associate { it.first.id to it.second }
             Users(s.artists.take(12).map { it.first }) { fmtLong(sec[it.id] ?: 0.0) }

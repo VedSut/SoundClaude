@@ -1,0 +1,30 @@
+# A new release becomes a post in the Telegram channel.
+# Secret: TELEGRAM_BOT_TOKEN, a bot that may post in the channel.
+name: Telegram
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза, например v0.12.0; можно несколько через пробел"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node .github/scripts/telegram.mjs
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: "@SoundClaudeRust"

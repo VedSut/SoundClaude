@@ -1,0 +1,33 @@
+name: Poll
+
+# A poll in the Telegram channel, started by hand: Actions → Poll → Run workflow.
+# The number of the post (the end of its link) in "stop" closes that poll, the
+# votes are then in the log.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: "Вопрос"
+        default: "Что делаем в SoundClaude дальше?"
+      options:
+        description: "Варианты через | (от 2 до 10)"
+        default: "Синхронизация компьютера и телефона | Пауза, когда снял наушники | Редактор своих тем | Достижения | Управление геймпадом | Битмейкер на сайте | Английский язык"
+      stop:
+        description: "Или номер поста, чтобы закрыть опрос"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node .github/scripts/poll.mjs
+        env:
+          QUESTION: ${{ inputs.question }}
+          OPTIONS: ${{ inputs.options }}
+          STOP: ${{ inputs.stop }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: "@SoundClaudeRust"

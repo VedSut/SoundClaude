@@ -390,7 +390,7 @@ fn set_tray_tooltip(app: AppHandle, text: String) {
 fn data_path(sc: &Sc, name: &str) -> Result<std::path::PathBuf, String> {
     match name {
         "queue" | "position" => Ok(sc.dir.join(format!("resume-{name}.json"))),
-        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "likes-seen" | "releases" | "lastfm-queue" | "remote" => Ok(sc.dir.join(format!("{name}.json"))),
+        "stats" | "loudness" | "playlists" | "blocked" | "folders" | "likes-seen" | "releases" | "lastfm-queue" | "remote" | "radio" => Ok(sc.dir.join(format!("{name}.json"))),
         _ => Err("bad_name".into()),
     }
 }

@@ -11,6 +11,7 @@ import app.soundclaude.android.features.Folders
 import app.soundclaude.android.features.LastFm
 import app.soundclaude.android.features.Lists
 import app.soundclaude.android.features.Offline
+import app.soundclaude.android.features.Radio
 import app.soundclaude.android.features.Stats
 import app.soundclaude.android.features.Taste
 import app.soundclaude.android.features.Together
@@ -26,7 +27,7 @@ class App : Application() {
         Store.init(this); Prefs.init(this); Api.init(); Offline.init(this)
         Folders.init(); Lists.init(); Blocked.init()
         Player.init(this)
-        Taste.init(); Stats.init(); Tones.init(); Account.init(); Together.init(); LastFm.init()
+        Taste.init(); Stats.init(); Tones.init(); Account.init(); Together.init(); Radio.init(); LastFm.init()
         Overlay.init(this); Widget.watch(this); Notices.channels(this)
         Account.boot()
         Lookout.schedule(this)

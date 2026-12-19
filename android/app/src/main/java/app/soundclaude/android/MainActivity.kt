@@ -32,6 +32,7 @@ import app.soundclaude.android.ui.Root
 import app.soundclaude.android.ui.Scan
 import app.soundclaude.android.ui.Nav
 import app.soundclaude.android.ui.openLink
+import app.soundclaude.android.ui.addRadio
 import app.soundclaude.android.ui.openMatch
 import app.soundclaude.android.ui.trackCard
 import kotlinx.coroutines.delay
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> i.dataString?.let { openLink(this, it) }
             // test builds only: the QR text without the camera
             "app.soundclaude.PAIR" -> if (BuildConfig.DEBUG) i.getStringExtra("qr")?.let { if (Remote.take(it)) Nav.go("remote") else { Scan.open = true; Pairing.start(it) } }
+            "app.soundclaude.RADIO" -> if (BuildConfig.DEBUG) i.getStringExtra("code")?.let(::addRadio) ?: Nav.go("radio")
             "app.soundclaude.MATCH" -> if (BuildConfig.DEBUG) i.getStringExtra("link")?.let(::openMatch) ?: Nav.go("match")
             "app.soundclaude.TRACK" -> i.getStringExtra("track")?.filter(Char::isDigit)?.ifEmpty { null }?.let { id -> act { trackCard(this, Api.obj<Track>("/tracks/$id")); null } }
         }

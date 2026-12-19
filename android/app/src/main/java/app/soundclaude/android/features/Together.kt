@@ -102,10 +102,18 @@ object Together {
     private val main get() = Player.main
     private val ID = Regex("\\d{1,20}")
 
+    /** A friend's radio (Radio.kt) is a room where only the friend leads. */
+    private class Tuned(val seal: RemoteSeal, val name: String) { var n = 0L }
+    private var radio by mutableStateOf<Tuned?>(null)
+    private var held = false             // paused here on purpose
+    private var dumb = ""                // the radio's track that does not play here
+    val tuned get() = if (radio != null) room else ""
+    val friend get() = radio?.name ?: ""
+
     val inRoom get() = room.isNotEmpty() && ready
-    private fun send(fn: JsonObjectBuilder.() -> Unit) { ws?.send(buildJsonObject(fn).toString()) }
+    private fun send(fn: JsonObjectBuilder.() -> Unit) { if (radio == null) ws?.send(buildJsonObject(fn).toString()) }
     // while the room has a queue, the server says what comes next, for the host too
-    private fun follow() { Player.follow = ws != null && ((!host && peers > 1) || (ready && queue.isNotEmpty())) }
+    private fun follow() { Player.follow = ws != null && (radio != null || (!host && peers > 1) || (ready && queue.isNotEmpty())) }
 
     fun init() {
         Player.on(Ev.Finished) { if (ws != null && ready && queue.isNotEmpty()) Player.current?.let { q -> send { put("t", "ended"); put("id", q.id) } } }
@@ -114,6 +122,7 @@ object Together {
         Player.on(Ev.Track) {
             lastTime = 0.0
             if (Player.current == null) { if (ws != null) leave(); return@on }
+            if (radio != null && !applying) { untune(); return@on }         // another track was picked here
             if (ws != null && !applying && !Player.asleep) share()
         }
         Player.on(Ev.Seek) { if (ws != null && !applying && !Player.asleep) share() }
@@ -123,6 +132,11 @@ object Together {
             if (Player.asleep) return@on
             if (playing && slept && ws != null && last != null) { slept = false; incoming = last; apply(); return@on }    // woken up: back to what the room plays now
             slept = false
+            if (radio != null) {
+                if (applying || Player.deck.ended) return@on
+                if (held && playing && last != null) { incoming = last; held = false; apply() } else held = !playing
+                return@on
+            }
             if (ws != null && !applying && !Player.deck.ended) share()
         }
         Player.on(Ev.Time) {
@@ -137,19 +151,22 @@ object Together {
     fun create() = connect(Relay.code(), true)
     fun join(code: String) { val c = code.trim().uppercase(); if (Regex("[A-Z2-9]{8}").matches(c)) connect(c, false) else status = "В коде восемь букв и цифр." }
 
-    private fun connect(code: String, asHost: Boolean) {
+    fun tune(f: Radio.Friend, name: String) = connect(f.room, false, Tuned(RemoteSeal(unb64(f.key)), name))
+    fun untune() { if (radio != null) leave("Радио выключено") }
+
+    private fun connect(code: String, asHost: Boolean, friend: Tuned? = null) {
         leave()
         status = "Подключаюсь…"
         main.launch {
             val base = try { Relay.server() } catch (e: ScError) {
-                status = if (e.code == "not_deployed") "Сервер для совместного прослушивания ещё не включён." else "Нет интернета."; return@launch
+                status = if (e.code == "not_deployed") "Сервер для совместного прослушивания ещё не включён." else "Нет интернета."; if (friend != null) Say(status); return@launch
             }
-            host = asHost; room = code
+            host = asHost; room = code; radio = friend
             ws = Api.http.newBuilder().pingInterval(java.time.Duration.ofSeconds(30)).build().newWebSocket(Request.Builder().url("$base/room/$code").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { main.launch {
                     if (ws !== webSocket) return@launch
                     open = true; status = ""
-                    pings = main.launch { while (isActive) { send { put("t", "ping"); put("c", System.currentTimeMillis()) }; delay(25_000) } }
+                    pings = main.launch { while (isActive) { webSocket.send(buildJsonObject { put("t", "ping"); put("c", System.currentTimeMillis()) }.toString()); delay(25_000) } }
                     if (asHost) share()
                 } }
                 override fun onMessage(webSocket: WebSocket, text: String) { main.launch { if (ws === webSocket) message(text) } }
@@ -163,7 +180,7 @@ object Together {
 
     fun leave(msg: String = "") {
         val was = ws
-        ws = null; room = ""; open = false; peers = 0; incoming = null; last = null; roomTrack = ""
+        ws = null; room = ""; open = false; peers = 0; incoming = null; last = null; roomTrack = ""; radio = null; held = false; dumb = ""
         pings?.cancel()
         ready = false; queue = emptyList(); marks.clear(); skip = Skip()
         Player.follow = false
@@ -175,6 +192,21 @@ object Together {
         val m = runCatching { json.parseToJsonElement(text) as JsonObject }.getOrNull() ?: return
         fun str(k: String) = m[k]?.jsonPrimitive?.contentOrNull
         fun num(k: String) = m[k]?.jsonPrimitive?.doubleOrNull
+        radio?.let { r ->
+            when (str("t")) {
+                "peers" -> { val n = m["n"]?.jsonPrimitive?.intOrNull ?: return; if (n < 2 && peers != n) Say("${r.name}: сейчас не в сети"); peers = n; follow(); return }
+                "state" -> {
+                    val a = Radio.read(r.seal, m) ?: return; val at = m["at"]?.jsonPrimitive?.longOrNull ?: return
+                    if (a.id == null || a.n <= r.n) return
+                    r.n = a.n
+                    if (System.currentTimeMillis() + offset - at > Radio.STALE) return      // left over from before the friend went away
+                    val s = State(a.id, a.playing, a.pos, at)
+                    last = s; incoming = s; apply(); return
+                }
+                "pong" -> {}
+                else -> return
+            }
+        }
         when (str("t")) {
             "pong" -> offset = (num("now") ?: return).toLong() - ((num("c") ?: return).toLong() + System.currentTimeMillis()) / 2
             "peers" -> { val n = m["n"]?.jsonPrimitive?.intOrNull ?: return; if (peers in 1 until n) Say("К вам присоединились"); peers = n; follow() }
@@ -221,7 +253,7 @@ object Together {
         sendLater = main.launch {
             delay(150)
             val t = Player.current?.track ?: return@launch
-            if (applying || t.private) return@launch
+            if (applying || radio != null || t.private) return@launch
             val s = t.slim().let { if (it.artwork_url?.startsWith("http") == true) it else it.copy(artwork_url = null) }
             send { put("t", "state"); put("track", json.encodeToJsonElement(s)); put("playing", Player.playing || Player.loading); put("pos", Math.round(Player.time * 100) / 100.0) }
         }
@@ -229,7 +261,7 @@ object Together {
 
     /** Only the id is taken from the other person: the title and the rest come
         from SoundCloud, so nobody can put their own text into our player. */
-    private suspend fun fetch(id: String): Track? {
+    suspend fun fetch(id: String): Track? {
         if (!ID.matches(id)) return null
         Player.current?.let { if (it.id == id) return it.track }
         return try { Api.obj<Track>("/tracks/$id").takeIf { it.key == id && it.title.isNotEmpty() && !it.private }?.slim() } catch (_: ScError) { null }
@@ -246,7 +278,7 @@ object Together {
                     incoming = null
                     val t = fetch(m.id)
                     if (incoming != null || ws == null) continue
-                    if (Player.asleep) continue                   // the sleep timer stopped us: the room plays on without us
+                    if (Player.asleep || held) continue                   // the sleep timer stopped us: the room plays on without us
                     if (t == null) { cant(m); continue }
                     if (Player.current?.id != m.id) {
                         Player.playList(listOf(t), 0)
@@ -264,7 +296,7 @@ object Together {
         }
     }
     /** The server moves on once nobody can play the room's track. */
-    private fun cant(m: State) { Say("Этот трек у вас не включается"); if (ID.matches(m.id)) send { put("t", "cant"); put("id", m.id) } }
+    private fun cant(m: State) { if (radio != null) { if (dumb == m.id) return; dumb = m.id }; Say("Этот трек у вас не включается"); if (ID.matches(m.id)) send { put("t", "cant"); put("id", m.id) } }
 
     // ------------------------------------------------------------ the shared queue
     val skipId get() = roomTrack.ifEmpty { Player.current?.id ?: "" }

@@ -5,20 +5,28 @@
 import { esc, get, tid } from "./api.js";
 import { slim } from "./resume.js";
 import * as plus from "./roomplus.js";
+import { keyOf, open as unseal, unb64 } from "./seal.js";
 
 // The server's address lives in the repository, so it can change without a new release.
 const CONFIG = "https://raw.githubusercontent.com/VedSut/SoundClaude/main/together.json";
+/** A radio speaks at least once a minute; silence longer than this means nobody is there. */
+export const STALE = 150e3;
 const ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 let player, say, dialog = null;
 let ws = null, code = "", peers = 0, host = false, offset = 0, syncedClock = false, clockWaiters = [], pingTimer = 0;
 let applying = false, incoming = null, sendTimer = 0, knownPlaying = false;
+// a friend's radio (radio.js) is a room where only the friend leads: { room, key, name, n }
+let radio = null;
+let held = false, dumb = "";   // paused here on purpose; the radio's track that does not play here
+
 let last = null;           // the room's latest state, to catch up after the sleep timer
 
-const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+const send = (m) => { if (!radio && ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 // while the room has a queue, the server says what comes next, for the host too
-const follow = () => { player.follow = !!ws && ((!host && peers > 1) || plus.queued() > 0); };
+const follow = () => { player.follow = !!ws && (!!radio || (!host && peers > 1) || plus.queued() > 0); };
 
+export const tuned = () => (ws && radio ? radio.room : "");
 export const inRoom = () => !!ws && plus.ready();
 export const addToRoom = (t) => plus.add(t);
 
@@ -55,7 +63,7 @@ function share() {
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => {
     const t = player.current;
-    if (!ws || ws.readyState !== 1 || applying || !t || t.sharing === "private") return;
+    if (!ws || radio || ws.readyState !== 1 || applying || !t || t.sharing === "private") return;
     const s = slim(t);
     if (String(s.artwork_url || "").startsWith("data:")) s.artwork_url = null;
     ws.send(JSON.stringify({ t: "state", track: s, playing: player.playing || player.loading, pos: Math.round(player.time * 100) / 100 }));
@@ -84,7 +92,8 @@ async function apply() {
       if (!isFinite(m.pos) || !isFinite(m.at)) continue;
       const track = await fetchTrack(m.track);
       if (incoming || !ws) continue;
-      if (player.asleep) continue;
+      if (player.asleep || held) continue;  // the sleep timer stopped us: the room plays on without us
+
       if (!track) { cant(m); continue; }
       const dur = (track.duration || 0) / 1000;
       let at = where(m);
@@ -125,6 +134,7 @@ async function apply() {
 
 /** The room's track does not play here: the server moves on once nobody can play it. */
 function cant(m) {
+  if (radio) { if (dumb === m.track.id) return; dumb = m.track.id; }      // the radio repeats itself every minute
   say("Этот трек у вас не включается");
   if (/^\d{1,20}$/.test(String(m.track?.id ?? ""))) send({ t: "cant", id: String(m.track.id) });
 }
@@ -133,6 +143,8 @@ function leave(message) {
   const was = ws;
   ws = null; code = ""; peers = 0; incoming = null; last = null; syncedClock = false;
   while (clockWaiters.length) clockWaiters.pop()();
+  radio = null; held = false; dumb = "";
+
   clearInterval(pingTimer);
   plus.reset();
   player.follow = false;
@@ -141,13 +153,31 @@ function leave(message) {
   sync();
 }
 
-async function connect(room, asHost) {
+/** A friend's radio: { room, key, name }. */
+export async function tune(friend) {
+  const key = await keyOf(unb64(friend.key));
+  return connect(friend.room, false, { ...friend, key, n: 0 });
+}
+export const untune = () => { if (radio) leave("Радио выключено"); };
+
+/** What the friend's app sealed, as an ordinary room state. */
+async function fromRadio(m, sock) {
+  let p;
+  try { p = await unseal(radio.key, "radio", m.track.p); } catch { return; }
+  if (ws !== sock || !radio || !p.id || !(p.n > radio.n)) return;
+  radio.n = p.n;
+  if (Date.now() + offset - m.at > STALE) return;      // left over from before the friend went away
+  last = incoming = { track: { id: String(p.id) }, playing: !!p.playing, pos: +p.pos, at: m.at };
+  apply();
+}
+
+async function connect(room, asHost, friend = null) {
   let base;
-  try { base = await server(); } catch (e) { return show(WHY[e] || WHY.failed); }
+  try { base = await server(); } catch (e) { if (friend) say(WHY[e] || WHY.failed); return show(WHY[e] || WHY.failed); }
   leave();
   show("Подключаюсь…");
   const sock = new WebSocket(`${base}/room/${room}`);
-  ws = sock; code = room; host = asHost;
+  ws = sock; code = room; host = asHost; radio = friend;
   follow();
   const ping = () => sock.readyState === 1 && sock.send(JSON.stringify({ t: "ping", c: Date.now() }));
   sock.onopen = () => {
@@ -165,7 +195,10 @@ async function connect(room, asHost) {
       syncedClock = true;
       while (clockWaiters.length) clockWaiters.pop()();
     }
-    else if (m.t === "peers") {
+    else if (radio) {
+      if (m.t === "state") fromRadio(m, sock);
+      else if (m.t === "peers") { if (m.n < 2 && peers !== m.n) say(`${radio.name}: сейчас не в сети`); peers = m.n; sync(); }
+    } else if (m.t === "peers") {
       if (peers && m.n > peers) say("К вам присоединились");
       peers = m.n;
       follow();
@@ -183,19 +216,23 @@ async function connect(room, asHost) {
 function sync() {
   document.querySelectorAll(".together-btn").forEach((b) => {
     b.setAttribute("aria-pressed", !!ws);
-    const n = ws ? peers : 0, badge = b.querySelector(".tg-count");
+    const n = ws && !radio ? peers : 0, badge = b.querySelector(".tg-count");
     badge.hidden = !n;
     badge.textContent = n || "";
     b.title = n ? `Слушать вместе. Участников: ${n}` : "Слушать вместе";
     b.setAttribute("aria-label", b.title);
   });
+  dispatchEvent(new Event("together-change"));
   show();
 }
 
 function show(message = "") {
   if (!dialog) return;
   const box = dialog.querySelector(".tg-body");
-  if (ws && ws.readyState === 1) {
+  if (tuned()) {
+    box.innerHTML = `<p>Сейчас играет радио друга: ${esc(radio.name)}. Чтобы создать комнату, сначала выключите его.</p>
+      <div class="ask-actions"><button class="btn btn-ghost" type="button" data-untune>Выключить радио</button><button class="btn btn-signal" value="">Готово</button></div>`;
+  } else if (ws && ws.readyState === 1) {
     box.innerHTML = `<p>Код комнаты. Отправьте его другу:</p>
       <button class="tg-code" type="button" data-copy title="Скопировать">${esc(code)}</button>
       <p class="tg-note" role="status">${peers > 1 ? `Слушают: ${peers}` : "Пока вы здесь одни"}</p>
@@ -231,6 +268,7 @@ export function open() {
       const v = d.querySelector(".tg-join input").value.trim().toUpperCase();
       if (/^[A-Z2-9]{8}$/.test(v)) connect(v, false); else show("В коде восемь букв и цифр.");
     } else if (plus.click(e)) e.preventDefault();
+    else if (e.target.closest("[data-untune]")) untune();
     else if (e.target.closest("[data-leave]")) leave("Вы вышли из комнаты");
     else if (e.target.closest("[data-copy]")) navigator.clipboard.writeText(code).then(() => say("Код скопирован"), () => {});
   });
@@ -250,6 +288,7 @@ export function init(p, toast, user) {
   player.addEventListener("slept", () => { if (ws) slept = true; });
   player.addEventListener("track", (e) => {
     if (!e.detail) { if (ws) leave(); return; }
+    if (radio && !applying) return untune();         // another track was picked here
     if (ws && !applying && !player.asleep) share();
   });
   player.addEventListener("seek", () => { if (ws && !applying && !player.asleep) share(); });
@@ -266,6 +305,11 @@ export function init(p, toast, user) {
       return;
     }
     slept = false;
+    if (radio) {
+      if (applying || player.audio.ended) return;
+      if (held && playing && last) { incoming = last; held = false; apply(); } else held = !playing;
+      return;
+    }
     if (ws && !applying && !player.audio.ended) share();
   });
 }

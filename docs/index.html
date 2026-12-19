@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoundClaude: SoundCloud для Windows и Android</title>
+<meta name="description" content="Бесплатное приложение для SoundCloud с открытым кодом: темы, эхо и Nightcore, офлайн, пульт с телефона, совпадение вкусов.">
+<meta property="og:title" content="SoundClaude">
+<meta property="og:description" content="SoundCloud, который не потеряется среди вкладок. Windows и Android, бесплатно.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#E6E8EB">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script>
+  // the theme is set before the first paint
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("site.theme"); } catch (e) {}
+    document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  })();
+</script>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path class="f" d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8a.8.8 0 0 0-1.2.7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect class="f" x="6.5" y="5" width="4" height="14" rx="1.2"/><rect class="f" x="13.5" y="5" width="4" height="14" rx="1.2"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path class="f" d="M5 6v12l10-6z"/><path d="M18.5 6v12"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path class="f" d="M19 6v12L9 12z"/><path d="M5.5 6v12"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7M18 17V7l3 1"/><circle cx="16" cy="17.500" r="2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 20h14"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.500"/><path d="M3 19c.6-3.500 3-5 6-5s5.400 1.500 6 5M15.500 5.800a3.500 3.500 0 0 1 0 6.400M18 14.500c1.700.8 2.700 2.300 3 4.500"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="12" rx="2"/><path d="M9 20h6M7 13v-2M10.300 13V8.500M13.700 13V10M17 13V9"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6h16M4 11h10M4 16h13"/></symbol>
+  <symbol id="i-mini" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect class="f" x="12" y="11.500" width="6.500" height="5" rx="1"/></symbol>
+  <symbol id="i-dig" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="m15.500 8.500-2 5-5 2 2-5z"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></symbol>
+  <symbol id="i-lost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 3.500V16H4z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.500 14A8 8 0 0 1 10 4.500 8 8 0 1 0 19.500 14z"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24"><path d="M5 19v-6M10 19V9M15 19v-8M20 19V5"/></symbol>
+  <symbol id="i-tg" viewBox="0 0 24 24"><path d="M21 4 3 11.200l5.500 2L18 7l-7 7.500 6.500 4.800zM8.500 13.200V19l3-3.800"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/></symbol>
+
+  <!-- covers of the three tunes -->
+  <symbol id="c-0" viewBox="0 0 100 100"><path fill="#C9CDD3" d="M0 0h100v100H0z"/><path fill="#8F969F" d="M0 62h58v38H0z"/><path fill="#5B616A" d="M58 34h42v66H58z"/><path fill="#111317" d="M58 34h14v66H58z"/><circle cx="30" cy="34" r="13" fill="#FF5500"/></symbol>
+  <symbol id="c-1" viewBox="0 0 100 100"><path fill="#16213A" d="M0 0h100v100H0z"/><path fill="#0B1222" d="M14 30h30v70H14zM52 16h34v84H52z"/><g fill="#F3C969"><path d="M20 38h6v7h-6zM32 52h6v7h-6zM20 66h6v7h-6zM59 26h7v8h-7zM73 42h7v8h-7zM59 58h7v8h-7zM73 74h7v8h-7z"/></g><circle cx="30" cy="15" r="6" fill="#E9EDF5"/></symbol>
+  <symbol id="c-2" viewBox="0 0 100 100"><path fill="#FF5500" d="M0 0h100v100H0z"/><g fill="none" stroke="#000" stroke-width="7"><circle cx="50" cy="50" r="12"/><circle cx="50" cy="50" r="27"/><circle cx="50" cy="50" r="42"/></g><path fill="#FF5500" d="M50 50 100 14v72z"/></symbol>
+</svg>
+
+<a class="skip" href="#main">К содержанию</a>
+
+<header class="top wrap">
+  <a class="brand" href="#top" data-intro title="Показать заставку ещё раз">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="2.400" height="4" rx="1.200"/><rect x="7" y="7" width="2.400" height="10" rx="1.200"/><rect x="11" y="3.500" width="2.400" height="17" rx="1.200"/><rect x="15" y="6" width="2.400" height="12" rx="1.200"/><rect x="19" y="9" width="2.400" height="6" rx="1.200"/></svg>
+    SoundClaude
+  </a>
+  <nav aria-label="Разделы">
+    <a href="#themes">Темы</a><a href="#sound">Звук</a><a href="#taste">Вкусы</a><a href="#remote">Пульт</a><a href="#all">Все функции</a>
+  </nav>
+  <div class="top-btns"><a class="btn small ghost" href="https://t.me/SoundClaudeRust" target="_blank" rel="noopener" aria-label="Telegram-канал"><svg><use href="#i-tg"/></svg><span>Telegram</span></a><a class="btn small ink" href="#download">Скачать</a></div>
+</header>
+
+<main id="main">
+
+<section class="hero wrap" id="top">
+  <h1>SoundCloud, который не&nbsp;потеряется среди&nbsp;вкладок</h1>
+  <div class="hero-side">
+    <p>Бесплатное приложение для Windows и&nbsp;Android. Внутри лента, лайки и плейлисты вашего аккаунта, а&nbsp;ещё то, чего нет на сайте SoundCloud.</p>
+    <div class="row">
+      <a class="btn signal" data-dl="win" href="https://github.com/VedSut/SoundClaude/releases/latest"><svg><use href="#i-down"/></svg>Для Windows</a>
+      <a class="btn ghost" data-dl="apk" href="https://github.com/VedSut/SoundClaude/releases/latest"><svg><use href="#i-phone"/></svg>Для Android</a>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" aria-label="Живое окно SoundClaude">
+  <div class="win" id="win">
+    <div class="win-bar" aria-hidden="true"><span class="win-brand">SoundClaude</span><span class="win-search"><svg><use href="#i-search"/></svg>Треки и исполнители</span><span class="win-btns"><i></i><i></i><i></i></span></div>
+    <div class="win-body">
+      <div class="win-side" aria-hidden="true">
+        <span class="on"><svg><use href="#i-feed"/></svg>Лента</span><span><svg><use href="#i-heart"/></svg>Лайки</span><span><svg><use href="#i-list"/></svg>Плейлисты</span><span><svg><use href="#i-search"/></svg>Поиск</span><span><svg><use href="#i-dig"/></svg>Раскопки</span><span><svg><use href="#i-stats"/></svg>Статистика</span>
+      </div>
+      <div class="win-main">
+        <h2 id="hello">Добрый вечер</h2>
+        <div class="card">
+          <svg class="art" data-art><use href="#c-0"/></svg>
+          <div class="card-in">
+            <div class="card-head"><button class="play big" type="button" data-play aria-label="Слушать"><svg><use href="#i-play"/></svg></button>
+              <div><small>Нажмите, он правда играет</small><b data-title>Бетон</b><span>SoundClaude</span></div></div>
+            <canvas class="wave" id="w-card" aria-hidden="true"></canvas>
+          </div>
+        </div>
+        <h3>Написано для этого сайта</h3>
+        <ul class="tracks" id="tracks"></ul>
+      </div>
+    </div>
+    <div class="dock">
+      <canvas class="wave" id="w-dock" role="slider" tabindex="0" aria-label="Место в треке" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+      <div class="dock-row">
+        <div class="now"><svg class="art" data-art><use href="#c-0"/></svg><div><b data-title>Бетон</b><span><i data-time>0:00</i> из <i data-dur>0:42</i></span></div></div>
+        <div class="ctl"><button class="ic" type="button" data-prev aria-label="Предыдущий"><svg><use href="#i-prev"/></svg></button><button class="play" type="button" data-play aria-label="Слушать"><svg><use href="#i-play"/></svg></button><button class="ic" type="button" data-next aria-label="Следующий"><svg><use href="#i-next"/></svg></button></div>
+        <label class="vol"><svg aria-hidden="true"><use href="#i-vol"/></svg><input type="range" min="0" max="100" value="70" data-vol aria-label="Громкость"></label>
+      </div>
+    </div>
+  </div>
+  <p class="note">Это копия интерфейса. В приложении на этом месте ваша лента и ваша музыка.</p>
+</section>
+
+<section class="wrap sec" id="themes">
+  <div class="sec-head"><h2>Шесть тем. Примерьте любую</h2><p>Нажмите на карточку, и весь сайт переоденется. В приложении есть ещё седьмая: она берёт цвета из обложки трека.</p></div>
+  <div class="themes" id="theme-list"></div>
+</section>
+
+<section class="wrap sec" id="sound">
+  <div class="sec-head"><h2>Замедлите. Ускорьте. Утопите в&nbsp;эхе</h2><p>Любой трек можно превратить в slowed + reverb или Nightcore. Приложение запомнит настройку для каждого трека. Покрутите прямо здесь.</p></div>
+  <div class="panel sound">
+    <canvas class="wave" id="w-sound" aria-hidden="true"></canvas>
+    <div class="sound-row">
+      <button class="play big" type="button" data-play aria-label="Слушать"><svg><use href="#i-play"/></svg></button>
+      <div class="seg" role="group" aria-label="Готовые настройки" id="presets">
+        <button type="button" data-fx="1,0,0" aria-pressed="true">Обычный</button><button type="button" data-fx="0.8,55,3" aria-pressed="false">Замедленно с эхом</button><button type="button" data-fx="1.25,10,0" aria-pressed="false">Nightcore</button>
+      </div>
+    </div>
+    <div class="knobs">
+      <label><span>Скорость <output id="o-rate">1×</output></span><input type="range" id="k-rate" min="0.6" max="1.5" step="0.05" value="1"></label>
+      <label><span>Эхо <output id="o-verb">0%</output></span><input type="range" id="k-verb" min="0" max="100" value="0"></label>
+      <label><span>Бас <output id="o-bass">0 дБ</output></span><input type="range" id="k-bass" min="0" max="12" value="0"></label>
+    </div>
+  </div>
+</section>
+
+<section class="wrap sec split" id="taste">
+  <div class="sec-head"><h2>Насколько вы с другом на одной волне</h2>
+    <p>Дайте приложению ссылку на профиль друга. Оно сравнит ваши лайки, покажет процент, общих исполнителей и соберёт плейлист на двоих. Друг может даже не ставить SoundClaude.</p>
+    <p class="dim">Здесь упрощённая игра по жанрам. Приложение сравнивает ещё треки и исполнителей.</p></div>
+  <div class="panel taste">
+    <div class="pct" aria-live="polite"><b id="pct">0%</b><span id="pct-say"></span></div>
+    <fieldset><legend>Вы любите</legend><div class="chips" id="t-me"></div></fieldset>
+    <fieldset><legend>Друг любит</legend><div class="chips" id="t-fr"></div></fieldset>
+  </div>
+</section>
+
+<section class="wrap sec split flip" id="remote">
+  <div class="stage2">
+    <div class="pc" aria-hidden="true"><div class="pc-screen"><svg class="art" data-art><use href="#c-0"/></svg><b data-title>Бетон</b><canvas class="wave" id="w-pc"></canvas></div><i></i></div>
+    <div class="phone">
+      <small id="where">Играет на компьютере</small>
+      <svg class="art" data-art aria-hidden="true"><use href="#c-0"/></svg>
+      <b data-title>Бетон</b>
+      <div class="ctl"><button class="ic" type="button" data-prev aria-label="Предыдущий"><svg><use href="#i-prev"/></svg></button><button class="play" type="button" data-play aria-label="Слушать"><svg><use href="#i-play"/></svg></button><button class="ic" type="button" data-next aria-label="Следующий"><svg><use href="#i-next"/></svg></button></div>
+      <input type="range" min="0" max="100" value="70" data-vol aria-label="Громкость на компьютере">
+      <button class="btn small signal" type="button" id="move" aria-pressed="false">Продолжить на телефоне</button>
+    </div>
+  </div>
+  <div class="sec-head"><h2>Телефон управляет компьютером</h2>
+    <p>Музыка играет на компьютере, а вы лежите на диване и листаете очередь с телефона. Пора выходить? Одна кнопка, и трек продолжится в телефоне с той же секунды.</p>
+    <p>Подключается по QR-коду. Команды зашифрованы, сервер их не читает.</p></div>
+</section>
+
+<section class="wrap sec" id="all">
+  <div class="sec-head"><h2>И ещё целый плейлист функций</h2></div>
+  <ul class="feats">
+    <li><svg><use href="#i-down"/></svg><div><b>Офлайн</b><p>Сохраните треки и слушайте без интернета.</p></div></li>
+    <li><svg><use href="#i-people"/></svg><div><b>Слушать вместе</b><p>Комната, где у всех играет одна и та же секунда. С общей очередью и реакциями.</p></div></li>
+    <li><svg><use href="#i-dig"/></svg><div><b>Раскопки</b><p>Треки до тысячи прослушиваний, похожие на ваши лайки.</p></div></li>
+    <li><svg><use href="#i-screen"/></svg><div><b>Живые обои</b><p>Визуализатор на рабочем столе, за значками. Только Windows.</p></div></li>
+    <li><svg><use href="#i-text"/></svg><div><b>Тексты песен</b><p>Если у текста есть время, строки подсвечиваются по ходу.</p></div></li>
+    <li><svg><use href="#i-mini"/></svg><div><b>Мини-плеер</b><p>Карточка поверх окон. Прокрутите эту страницу с музыкой и увидите похожую.</p></div></li>
+    <li><svg><use href="#i-film"/></svg><div><b>Клипы</b><p>Кусок трека с волной и обложкой превращается в видео для сторис.</p></div></li>
+    <li><svg><use href="#i-lost"/></svg><div><b>Пропавшие лайки</b><p>Покажет, какие из любимых треков удалили или закрыли.</p></div></li>
+    <li><svg><use href="#i-clock"/></svg><div><b>Капсула времени</b><p>Что вы слушали в эти же дни месяц или год назад. Только Windows.</p></div></li>
+    <li><svg><use href="#i-stats"/></svg><div><b>Статистика</b><p>Часы, любимые исполнители и карточка месяца. Считается на вашем устройстве.</p></div></li>
+    <li><svg><use href="#i-moon"/></svg><div><b>Таймер сна</b><p>Музыка плавно затихнет через полчаса или в конце трека.</p></div></li>
+    <li><svg><use href="#i-chat"/></svg><div><b>Статус в Discord</b><p>Друзья видят трек и открывают его на той же секунде. Только Windows.</p></div></li>
+  </ul>
+</section>
+
+<section class="wrap sec split" id="faq">
+  <div class="sec-head"><h2>Что спрашивают перед установкой</h2></div>
+  <div class="faq">
+    <details open><summary>Это бесплатно?</summary><p>Да. Код открыт по лицензии GPL v3: <a href="https://github.com/VedSut/SoundClaude">смотрите на GitHub</a>.</p></details>
+    <details><summary>Нужно ли вводить пароль?</summary><p>На Windows нет. Войдите на soundcloud.com в своём браузере, и приложение подхватит готовую сессию. На телефон вход переносится с компьютера по QR-коду.</p></details>
+    <details><summary>Почему Windows ругается на установщик?</summary><p>У него нет платного сертификата. Нажмите «Подробнее», затем «Выполнить в любом случае». Антивирус может насторожить чтение сессии из браузера: что именно читается, видно в <a href="https://github.com/VedSut/SoundClaude/blob/main/src-tauri/src/auth.rs">открытом коде</a>.</p></details>
+    <details><summary>А для iPhone и Mac?</summary><p>Пока нет. Есть Windows 10 и 11, а также Android 8 и новее.</p></details>
+    <details><summary>Это официальное приложение SoundCloud?</summary><p>Нет. SoundClaude не связан с SoundCloud и не одобрен ею.</p></details>
+  </div>
+</section>
+
+</main>
+
+<section class="get" id="download">
+  <div class="wrap">
+    <canvas class="wave" id="w-get" aria-hidden="true"></canvas>
+    <h2>Забирайте и&nbsp;включайте</h2>
+    <div class="row">
+      <a class="btn black" data-dl="win" href="https://github.com/VedSut/SoundClaude/releases/latest"><svg><use href="#i-down"/></svg>Скачать для Windows</a>
+      <a class="btn white" data-dl="apk" href="https://github.com/VedSut/SoundClaude/releases/latest"><svg><use href="#i-phone"/></svg>Скачать для Android</a>
+      <a class="btn line" href="https://t.me/SoundClaudeRust" target="_blank" rel="noopener"><svg><use href="#i-tg"/></svg>Новости в Telegram</a>
+    </div>
+    <p id="ver">Последняя версия на GitHub. Дальше приложение обновляется само.</p>
+  </div>
+</section>
+
+<footer class="wrap">
+  <p>© 2026 VedSut. Неофициальный клиент. SoundCloud — товарный знак своего владельца.</p>
+  <p><a href="https://github.com/VedSut/SoundClaude">GitHub</a><a href="https://t.me/SoundClaudeRust" target="_blank" rel="noopener">Telegram</a><a href="https://github.com/VedSut/SoundClaude/releases">Все версии</a><button type="button" id="calm" aria-pressed="false">Сдержанные анимации</button></p>
+</footer>
+
+<aside class="mini" id="mini" aria-label="Мини-плеер" hidden>
+  <svg class="art" data-art aria-hidden="true"><use href="#c-0"/></svg>
+  <div class="mini-in"><b data-title>Бетон</b><canvas class="wave" id="w-mini" aria-hidden="true"></canvas></div>
+  <button class="play" type="button" data-play aria-label="Слушать"><svg><use href="#i-play"/></svg></button>
+  <button class="ic" type="button" data-next aria-label="Следующий"><svg><use href="#i-next"/></svg></button>
+</aside>
+
+<script src="site.js"></script>
+</body>
+</html>
