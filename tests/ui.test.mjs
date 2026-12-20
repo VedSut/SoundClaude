@@ -59,6 +59,15 @@ test("sealed as on the phone", async () => {
 
 // the same numbers stand in android/…/YearTest.kt
 const { count, yearOf } = await import("../ui/js/year.js");
+const { isDynasty } = await import("../ui/js/boss.js");
+test("boss trigger matches Dynasty by VILLIAN only", () => {
+  assert.equal(isDynasty({ title: "Династия", user: { username: "VILLIAN" } }), true);
+  assert.equal(isDynasty({ title: "VILLIAN - Династия (prod.)", user: { username: "reupload" } }), true);
+  assert.equal(isDynasty({ title: "Dynasty", user: { username: "villain" } }), true);
+  assert.equal(isDynasty({ title: "Династия", user: { username: "Other" } }), false);
+  assert.equal(isDynasty({ title: "Other", user: { username: "VILLIAN" } }), false);
+  assert.equal(isDynasty(null), false);
+});
 test("the year counted", () => {
   const t = (id, user) => ({ id, title: "t" + id, user: { id: user, username: "u" + user } });
   const stats = { days: { "2025-12-31": { 1: 999 }, "2026-03-05": { 1: 100, 2: 50 }, "2026-12-14": { 2: 300, 9: 70 } }, tracks: { 1: t(1, 1), 2: t(2, 2) } };

@@ -37,6 +37,7 @@ import * as wall from "./wall.js";
 import * as remoteControl from "./remote.js";
 import * as radio from "./radio.js";
 import * as match from "./match.js";
+import * as boss from "./boss.js";
 
 const android = /Android/i.test(navigator.userAgent) && !!window.__TAURI__;
 const localLikes = () => JSON.parse(localStorage.getItem("sc.android.likes") || "[]");
@@ -1556,6 +1557,7 @@ player.addEventListener("track", async (e) => {
     return;
   }
   $$(`.track[data-id="${CSS.escape(tid(t))}"]`).forEach((r) => r.classList.add("playing"));
+  if (boss.isDynasty(t)) boss.openBoss(t, () => toast("Доступ восстановлен. Босс повержен."));
   const artist = t.user?.username || "";
   $(".dock-title").textContent = t.title; $(".dock-artist").textContent = artist;
   swapAnim($(".dock-meta"));
@@ -2046,6 +2048,7 @@ addEventListener("paste", (e) => {
 
 // ---------------------------------------------------------------- keyboard
 addEventListener("keydown", (e) => {
+  if (boss.isBossOpen()) return;
   const typing = e.target.closest?.("input, textarea");
   if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
     e.preventDefault(); if (state.me) { searchInput.focus(); searchInput.select(); } return;
