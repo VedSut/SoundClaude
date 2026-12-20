@@ -1,6 +1,6 @@
 [package]
 name = "soundclaude"
-version = "0.13.0"
+version = "0.13.1"
 description = "SoundClaude: a desktop client for SoundCloud"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 md-5 = "0.10"
@@ -24,9 +24,12 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "charset"] }
 tokio = { version = "1", features = ["time", "sync", "macros"] }
 url = "2"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 winreg = "0.55"
-base64 = "0.22"
 aes-gcm = "0.10"
 # connecting a phone (pair.rs)
 p256 = { version = "0.13", features = ["ecdh"] }
@@ -40,7 +43,6 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 
-[target.'cfg(windows)'.dependencies]
 # same versions as tauri's own WebView2 bindings: page visibility and memory level
 webview2-com = "0.39"
 windows-core = "0.62"

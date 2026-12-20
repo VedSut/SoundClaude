@@ -196,18 +196,26 @@ pub async fn pair_frame(sc: State<'_, Sc>, pair: State<'_, Pair>, frame: String)
             ev.data = Some(m["data"].clone());
         }
         "session" => {
-            if !pair.0.lock().unwrap().as_ref().is_some_and(|p| p.want && !p.allowed) {
-                return Ok(None);
-            }
-            let res = match crate::auth::login_with_token(&sc, m["token"].as_str().unwrap_or_default()).await {
-                Ok(()) => sc.get_json("/me", None).await,
-                Err(e) => Err(e),
+            let born = {
+                let mut g = pair.0.lock().unwrap();
+                let Some(p) = g.as_mut().filter(|p| p.want && !p.allowed) else { return Ok(None) };
+                p.allowed = true;
+                p.born
             };
+            let token = crate::auth::clean_token(m["token"].as_str().unwrap_or_default());
+            let res = match token.as_deref() {
+                Some(t) => sc.session_profile(t).await.and_then(|p| p.ok_or("token_rejected".into())),
+                None => Err("token_bad".into()),
+            };
+            let mut session = sc.session.lock().await;
             let mut g = pair.0.lock().unwrap();
-            let Some(p) = g.as_mut() else { return Ok(None) };
+            let Some(p) = g.as_mut().filter(|p| p.born == born && p.want && p.allowed) else { return Ok(None) };
             let Some(k) = p.keys.as_mut() else { return Ok(None) };
             match res {
                 Ok(me) => {
+                    let next = crate::api::Session { oauth_token: token.ok_or("token_bad")? };
+                    crate::api::save_session(&sc.dir.join("session.json"), &next)?;
+                    *session = Some(next);
                     ev.kind = "session";
                     ev.send = k.message(&json!({ "t": "ok" }))?;
                     ev.me = Some(me);
@@ -216,6 +224,7 @@ pub async fn pair_frame(sc: State<'_, Sc>, pair: State<'_, Pair>, frame: String)
                     p.library = true;
                 }
                 Err(e) => {
+                    p.allowed = false;
                     ev.kind = "failed";
                     ev.send = k.message(&json!({ "t": "no", "why": e }))?;
                     ev.why = Some(e);

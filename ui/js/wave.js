@@ -108,7 +108,7 @@ export class Wave {
 
   setProgress(p) {
     p = Math.max(0, Math.min(1, p || 0));
-    if (Math.abs(p - this.progress) * this.c.clientWidth < 0.5) return;
+    if (this.c.clientWidth > 0 && Math.abs(p - this.progress) * this.c.clientWidth < 0.5) return;
     this.progress = p;
     if (!this.raf) this.draw();
   }

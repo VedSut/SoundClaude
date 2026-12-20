@@ -187,7 +187,7 @@ object Account {
     }
 
     // ------------------------------------------------------------ the queue from last time
-    @Serializable private data class SavedQueue(val user: Long = 0, val index: Int = 0, val queue: List<Track> = emptyList(), val similar: List<Int> = emptyList())
+    @Serializable private data class SavedQueue(val user: Long = 0, val index: Int = 0, val queue: List<Track> = emptyList(), val similar: List<Int> = emptyList(), val finite: Boolean = false)
     @Serializable private data class SavedAt(val id: Long = 0, val time: Double = 0.0)
 
     private fun restoreQueue(user: Long) {
@@ -196,7 +196,7 @@ object Account {
         val t = s.queue.getOrNull(s.index) ?: return
         if (s.user != user) return
         val at = Store.load<SavedAt>("resume-position")
-        Player.restore(s.queue.mapIndexed { i, x -> QItem(x, i in s.similar) }, s.index, if (at?.id == t.id) max(0.0, at.time) else 0.0)
+        Player.restore(s.queue.mapIndexed { i, x -> QItem(x, i in s.similar) }, s.index, if (at?.id == t.id) max(0.0, at.time) else 0.0, finite = s.finite)
     }
 
     fun init() {
@@ -215,7 +215,7 @@ object Account {
                 if (Player.current == null) return@launch
                 val from = max(0, Player.index - 40)
                 val part = Player.queue.drop(from).take(200)
-                Store.save("resume-queue", SavedQueue(user, Player.index - from, part.map { it.track.slim() }, part.indices.filter { part[it].similar }))
+                Store.save("resume-queue", SavedQueue(user, Player.index - from, part.map { it.track.slim() }, part.indices.filter { part[it].similar }, finite = Player.finiteQueue))
                 saveAt()
             }
         }
@@ -235,14 +235,15 @@ object Account {
 
     /** First the rest of the list being played, then tracks similar to the current one. */
     private suspend fun fill() {
+        if (Player.finiteQueue) return
         val src = Player.source; val seed = Player.current; val want = 3
         while (src is Source && src === Player.source && Player.upcoming(want).size < want) if (!src.loadMore()) break
         if (seed == null || Player.upcoming(want).size >= want) return
-        if (!Prefs.autoplay || Player.repeat != "off") return
+        if (Player.finiteQueue || !Prefs.autoplay || Player.repeat != "off") return
         var found = try { Api.page("/tracks/${seed.id}/related", mapOf("limit" to "20")).items.mapNotNull(::trackOf) } catch (_: ScError) { emptyList() }
         if (found.isEmpty()) found = Playlists.load("soundcloud:system-playlists:track-stations:${seed.id}").tracks
         // the user started another list meanwhile: these suggestions are not for it
-        if (Player.source !== src || seed !in Player.queue) return
+        if (Player.finiteQueue || Player.source !== src || seed !in Player.queue) return
         val have = Player.queue.mapTo(HashSet()) { it.id }
         val add = found.filter { it.playable && !Blocked.has(it) && have.add(it.key) }.take(15)
         if (add.isNotEmpty()) Player.addSimilar(add)

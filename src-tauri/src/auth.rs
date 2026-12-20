@@ -10,6 +10,40 @@
 //! the value with AES-256-GCM under a DPAPI-protected key in "Local State".
 
 use crate::api::{Sc, Session};
+
+/// Sign-in with a session code the user copied from their browser by hand:
+/// the fallback for browsers whose cookies only they can decrypt (Chrome v20),
+/// and for Android accounts created via Google/Apple OAuth.
+pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<serde_json::Value, String> {
+    let token = clean_token(raw).ok_or("token_bad")?;
+    let profile = sc.session_profile(&token).await?.ok_or("token_rejected")?;
+    sc.set_session(Some(Session { oauth_token: token })).await?;
+    Ok(profile)
+}
+
+/// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
+pub(crate) fn clean_token(raw: &str) -> Option<String> {
+    let trim = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\u{feff}' | '\u{200b}');
+    let raw = raw.trim_matches(trim);
+    let field = raw.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key.trim() == "oauth_token").then_some(value)
+    }).unwrap_or(raw.split(';').next()?);
+    let t = field.trim_matches(trim);
+    let t = match t.split_once(char::is_whitespace) {
+        Some((scheme, value)) if scheme.eq_ignore_ascii_case("oauth") || scheme.eq_ignore_ascii_case("bearer") => value.trim_matches(trim),
+        _ => t,
+    };
+    let ok = t.len() >= 16
+        // old tokens are 2-123-…, current ones are JWTs of ~900 characters
+        && t.len() <= 4096
+        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    ok.then(|| t.to_string())
+}
+
+#[cfg(windows)]
+mod win {
+use crate::api::{Sc, Session};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -134,6 +168,8 @@ pub fn default_browser() -> Option<&'static str> {
 }
 
 pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
+    static LOGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _login = LOGIN.try_lock().map_err(|_| "login_busy")?;
     let list = browsers();
     let wanted = browser
         .filter(|s| !s.is_empty())
@@ -146,35 +182,11 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
     let (tx, mut rx) = oneshot::channel::<()>();
     *sc.cancel_login.lock().unwrap() = Some(tx);
     let result = run(sc, &b, &sc.dir, &mut rx).await;
+    let was_cancelled = cancelled(&mut rx);
     sc.cancel_login.lock().unwrap().take();
     let token = result?;
+    if was_cancelled { return Err("cancelled".into()); }
     sc.set_session(Some(Session { oauth_token: token })).await
-}
-
-/// Sign-in with a session code the user copied from their browser by hand:
-/// the fallback for browsers whose cookies only they can decrypt (Chrome v20).
-pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
-    let token = clean_token(raw).ok_or("token_bad")?;
-    if !sc.token_works(&token).await? {
-        return Err("token_rejected".into());
-    }
-    sc.set_session(Some(Session { oauth_token: token })).await
-}
-
-/// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.
-fn clean_token(raw: &str) -> Option<String> {
-    let mut t = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-    for prefix in ["oauth_token=", "OAuth ", "oauth "] {
-        if let Some(rest) = t.strip_prefix(prefix) {
-            t = rest.trim();
-        }
-    }
-    let t = t.split(';').next()?.trim();
-    let ok = t.len() >= 16
-        // old tokens are 2-123-…, current ones are JWTs of ~900 characters
-        && t.len() <= 4096
-        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-    ok.then(|| t.to_string())
 }
 
 /// What a browser profile holds for soundcloud.com.
@@ -222,7 +234,7 @@ async fn run(sc: &Sc, b: &Browser, tmp_base: &Path, rx: &mut oneshot::Receiver<(
         tokio::time::sleep(Duration::from_millis(1000)).await;
         match read_profile(b, tmp_base).await {
             Found::Token(t) if rejected.as_deref() != Some(t.as_str()) => {
-                if sc.token_works(&t).await.unwrap_or(true) {
+                if sc.token_works(&t).await? {
                     return Ok(t);
                 }
                 rejected = Some(t);
@@ -483,11 +495,10 @@ fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
     unsafe { LocalFree(output.pbData as _) };
     Some(out)
 }
-
-#[cfg(not(windows))]
-fn dpapi_unprotect(_data: &[u8]) -> Option<Vec<u8>> {
-    None
 }
+
+#[cfg(windows)]
+pub use win::*;
 
 #[cfg(test)]
 mod tests {
@@ -501,6 +512,8 @@ mod tests {
         assert_eq!(clean_token(&format!("OAuth {t}")).as_deref(), Some(t));
         assert_eq!(clean_token(&format!("\"{t}\"")).as_deref(), Some(t));
         assert_eq!(clean_token("nonsense"), None);
+        assert_eq!(clean_token(&format!("oauth_token = \"{t}\"; path=/")).as_deref(), Some(t));
+        assert_eq!(clean_token(&format!("Bearer {t}\u{200b}")).as_deref(), Some(t));
         let jwt = format!("eyJhbGciOiJSUzI1NiJ9.{}.{}", "a".repeat(600), "B-_c".repeat(60));
         assert_eq!(clean_token(&format!("oauth_token={jwt}")).as_deref(), Some(jwt.as_str()));
         assert_eq!(clean_token("2-1234 5678 90ab cdef"), None);

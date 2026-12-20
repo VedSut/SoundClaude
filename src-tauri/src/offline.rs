@@ -96,7 +96,8 @@ async fn download(sc: &Sc, id: &str) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn track_audio(sc: State<'_, Sc>, id: String) -> Result<tauri::ipc::Response, String> {
     check(&id)?;
-    if let Ok(bytes) = std::fs::read(folder(&sc).join(format!("{id}.audio"))) {
+    let path = folder(&sc).join(format!("{id}.audio"));
+    if let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await {
         return Ok(tauri::ipc::Response::new(bytes));
     }
     Ok(tauri::ipc::Response::new(download(&sc, &id).await?))
@@ -127,13 +128,13 @@ pub async fn offline_save(sc: State<'_, Sc>, id: String, track: Value) -> Result
 
     let dir = folder(&sc);
     std::fs::create_dir_all(&dir).map_err(|_| "offline_disk")?;
+    let _lock = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = dir.join(format!("{id}.part"));
     let bytes = audio.len();
     std::fs::write(&tmp, audio).map_err(|_| "offline_disk")?;
     std::fs::rename(&tmp, dir.join(format!("{id}.audio"))).map_err(|_| "offline_disk")?;
 
     let entry = json!({ "track": track, "bytes": bytes });
-    let _lock = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = index(&sc);
     all.insert(id, entry.clone());
     store::save(&dir.join("index.json"), &all)?;

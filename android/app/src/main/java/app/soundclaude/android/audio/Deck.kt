@@ -47,14 +47,14 @@ class ChainProcessor(private val set: SoundSettings) : BaseAudioProcessor() {
     @Volatile private var levelDb = 0f
     @Volatile private var levelTime = 0f
 
-    fun setLevel(db: Float, time: Float) { levelDb = db; levelTime = time; chain?.let { it.levelDb = db; it.levelTime = time } }
+    @Synchronized fun setLevel(db: Float, time: Float) { levelDb = db; levelTime = time; chain?.let { it.levelDb = db; it.levelTime = time } }
 
     override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (f.encoding != C.ENCODING_PCM_16BIT || f.channelCount > 2) return AudioProcessor.AudioFormat.NOT_SET
         return AudioProcessor.AudioFormat(f.sampleRate, 2, C.ENCODING_PCM_16BIT)
     }
 
-    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+    @Synchronized override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         // after a seek or a speed change the filters go on; only another sample rate needs new ones
         if (chain != null && scope.rate == inputAudioFormat.sampleRate) return
         scope.rate = inputAudioFormat.sampleRate
@@ -64,12 +64,12 @@ class ChainProcessor(private val set: SoundSettings) : BaseAudioProcessor() {
         }
     }
 
-    override fun onReset() { chain = null }
+    @Synchronized override fun onReset() { chain = null }
 
     /** The next track starts with silent filters and its own level. */
-    fun fresh() { chain = null }
+    @Synchronized fun fresh() { chain = null }
 
-    override fun queueInput(input: ByteBuffer) {
+    @Synchronized override fun queueInput(input: ByteBuffer) {
         val ch = inputAudioFormat.channelCount
         val frames = input.remaining() / 2 / ch
         if (frames == 0) return

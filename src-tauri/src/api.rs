@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::sync::Mutex;
+#[cfg(windows)]
 use tokio::sync::oneshot;
 
 pub const API: &str = "https://api-v2.soundcloud.com";
@@ -21,6 +23,7 @@ pub struct Session {
 
 /// session.json as it is on disk: the token encrypted for this Windows user.
 /// `oauth_token` is how versions up to 0.8.0 wrote it; read once and re-saved.
+#[cfg(windows)]
 #[derive(Serialize, Deserialize, Default)]
 struct Stored {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -29,11 +32,13 @@ struct Stored {
     oauth_token: String,
 }
 
-fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+#[cfg(windows)]
+pub(crate) fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
     let sealed = crate::auth::seal(&s.oauth_token).ok_or("session_seal")?;
     store::save(path, &Stored { sealed, ..Default::default() })
 }
 
+#[cfg(windows)]
 fn load_session(path: &std::path::Path) -> Option<Session> {
     let stored: Stored = store::load(path)?;
     if !stored.sealed.is_empty() {
@@ -49,6 +54,23 @@ fn load_session(path: &std::path::Path) -> Option<Session> {
     Some(s)
 }
 
+/// On Android, app_data_dir lives inside the app's UID-isolated FBE storage.
+#[cfg(not(windows))]
+pub(crate) fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
+    store::save(path, s)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn load_session(path: &std::path::Path) -> Option<Session> {
+    store::load(path).filter(|s: &Session| !s.oauth_token.is_empty())
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Cached {
     client_id: String,
@@ -62,6 +84,7 @@ pub struct Sc {
     /// Held only while the client id is re-read from soundcloud.com, so other
     /// requests keep using the current id meanwhile.
     cid_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    #[cfg(windows)]
     pub cancel_login: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -86,6 +109,7 @@ impl Sc {
             session: tokio::sync::Mutex::new(session),
             client_id: tokio::sync::Mutex::new(cached.map(|c| c.client_id).filter(|c| !c.is_empty())),
             cid_refresh: tokio::sync::Mutex::new(None),
+            #[cfg(windows)]
             cancel_login: Mutex::new(None),
         }
     }
@@ -131,8 +155,12 @@ impl Sc {
                 return Ok(id.clone());
             }
         }
-        *last = Some(std::time::Instant::now());
+        #[cfg(target_os = "android")]
+        let id = tokio::time::timeout(std::time::Duration::from_secs(18), self.scrape_client_id())
+            .await.map_err(|_| "network")??;
+        #[cfg(not(target_os = "android"))]
         let id = self.scrape_client_id().await?;
+        *last = Some(std::time::Instant::now());
         let _ = store::save(&self.dir.join("client.json"), &Cached { client_id: id.clone() });
         *self.client_id.lock().await = Some(id.clone());
         Ok(id)
@@ -140,33 +168,52 @@ impl Sc {
 
     /// Does SoundCloud accept this session? Ok(false) only on a clear 401
     /// with a working client id.
+    #[cfg(windows)]
     pub async fn token_works(&self, token: &str) -> Result<bool, String> {
+        Ok(self.session_profile(token).await?.is_some())
+    }
+
+    pub async fn session_profile(&self, token: &str) -> Result<Option<Value>, String> {
         let mut cid = self.client_id(None).await?;
         for attempt in 0..2 {
             let mut url = url::Url::parse(&format!("{API}/me")).map_err(|_| "bad_path")?;
             set_params(&mut url, [("client_id", cid.as_str())]);
-            let res = self
+            let request = self
                 .http
                 .get(url)
                 .header(header::AUTHORIZATION, format!("OAuth {token}"))
                 .header(header::ORIGIN, "https://soundcloud.com")
-                .send()
-                .await
-                .map_err(|_| "network")?;
+                .header(header::REFERER, "https://soundcloud.com/");
+            let res = Self::profile_request(request).await?;
             match res.status() {
-                s if s.is_success() => return Ok(true),
+                s if s.is_success() => {
+                    let profile: Value = res.json().await.map_err(|_| "bad_response")?;
+                    if profile["id"].is_null() { return Err("bad_response".into()); }
+                    return Ok(Some(profile));
+                }
                 StatusCode::UNAUTHORIZED if attempt == 0 => {
                     let fresh = self.client_id(Some(&cid)).await?;
                     if fresh == cid {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     cid = fresh;
                 }
-                StatusCode::UNAUTHORIZED => return Ok(false),
+                StatusCode::UNAUTHORIZED => return Ok(None),
                 s => return Err(format!("http_{}", s.as_u16())),
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    async fn profile_request(request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+        #[cfg(target_os = "android")]
+        if let Some(first) = request.try_clone() {
+            match first.timeout(std::time::Duration::from_secs(8)).send().await {
+                Ok(res) => return Ok(res),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(650)).await,
+            }
+        }
+        request.send().await.map_err(|_| "network".into())
     }
 
     async fn scrape_client_id(&self) -> Result<String, String> {
@@ -238,7 +285,11 @@ impl Sc {
             if let Some(b) = body {
                 req = req.json(b);
             }
-            let res = req.send().await.map_err(|_| "network")?;
+            let res = if method == Method::GET && url.path() == "/me" {
+                Self::profile_request(req).await?
+            } else {
+                req.send().await.map_err(|_| "network")?
+            };
             if res.status() != StatusCode::UNAUTHORIZED {
                 return Ok(res);
             }
@@ -247,10 +298,16 @@ impl Sc {
                 match self.client_id(Some(&cid)).await {
                     Ok(fresh) if fresh != cid => { cid = fresh; continue; }
                     Ok(_) => {}                // the id is fine: the session is not
-                    Err(_) => return Ok(res),  // cannot tell; do not sign out
+                    Err(e) => return Err(e),
                 }
             }
             if let Some(t) = &token {
+                #[cfg(target_os = "android")]
+                if url.path() != "/me" || method != Method::GET {
+                    if self.session_profile(t).await?.is_some() {
+                        return Err("access_denied".into());
+                    }
+                }
                 self.clear_session_if(t).await;
                 return Err("session_expired".into());
             }
@@ -463,6 +520,7 @@ mod tests {
         assert!(!allowed_action("DELETE", "https://api-v2.soundcloud.com/me/followings/9"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn session_is_sealed_and_old_files_migrate() {
         let path = std::env::temp_dir().join(format!("soundclaude-test-{}.json", std::process::id()));

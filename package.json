@@ -2,11 +2,12 @@
   "name": "soundclaude",
   "private": true,
   "license": "GPL-3.0-only",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "android": "pwsh -NoProfile -File scripts/android.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

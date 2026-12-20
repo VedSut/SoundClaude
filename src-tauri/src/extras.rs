@@ -221,6 +221,7 @@ pub fn save_picture(app: AppHandle, name: String, png: String) -> Result<String,
         return Err("bad_data".into());
     }
     let dir = app.path().picture_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{name}.png"));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
