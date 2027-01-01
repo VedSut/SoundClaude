@@ -276,6 +276,7 @@ export class Player extends EventTarget {
   park(i, at = 0, flowing = false) {
     const t = this.queue[i];
     if (!t) return;
+    this.cancelReconnect();
     this.token++;
     this.clearLoop();
     this.index = i;
@@ -310,7 +311,10 @@ export class Player extends EventTarget {
 
   /** Gets the stream of the current track and plays it from `startAt`.
       `flowing`: the previous track is still sounding and hands over. */
-  async load(auto = false, flowing = false) {
+  async load(auto = false, flowing = false, retry = 0) {
+    this.cancelReconnect();
+    // Keep Web Audio awake across both taps and background track transitions.
+    this.engine.wake();
     const t = this.current;
     const token = ++this.token;
     this.attached = false;
@@ -337,7 +341,14 @@ export class Player extends EventTarget {
     } catch (e) {
       if (token !== this.token) return;
       if (e && e.name === "AbortError") { this.loading = false; this.emit("state"); return; }   // paused right away
+      if (e && e.name === "NotAllowedError") {
+        this.loading = false;
+        this.emit("state");
+        this.emit("error", "play_gesture");
+        return;
+      }
       const code = typeof e === "string" ? e : "no_stream";
+      if ((code === "network" || code === "no_client_id" || !navigator.onLine) && this.reconnect(retry)) return;
       this.loading = false;
       this.attached = false;
       this.emit("state");
@@ -428,6 +439,35 @@ export class Player extends EventTarget {
     l.keep(lufs);
   }
 
+  cancelReconnect() {
+    this.reconnectController?.abort();
+    this.reconnectController = null;
+  }
+
+  reconnect(attempt = 0) {
+    if (!window.NowPlaying || attempt >= 3 || !this.current) return false;
+    this.cancelReconnect();
+    const { signal } = this.reconnectController = new AbortController();
+    const token = ++this.token;
+    this.attached = false;
+    this.loading = true;
+    this.audio.pause();
+    const resume = () => {
+      if (token === this.token && !signal.aborted) this.load(false, false, attempt + 1);
+    };
+    window.addEventListener("online", resume, { signal });
+    const timer = setTimeout(() => {
+      if (navigator.onLine) return resume();
+      this.cancelReconnect();
+      this.loading = false;
+      this.emit("state");
+      this.emit("error", "network");
+    }, navigator.onLine ? [2000, 5000, 10000][attempt] : 60000);
+    signal.addEventListener("abort", () => clearTimeout(timer));
+    this.emit("state");
+    return true;
+  }
+
   /** The stream broke off: signed links run out after a long pause, or the
       network dropped. Get a new link once and carry on from the same second. */
   lost() {
@@ -437,6 +477,7 @@ export class Player extends EventTarget {
     this.token++;
     this.audio.pause();
     this.loading = false;
+    if (was && (!navigator.onLine || Date.now() - (this.lostAt || 0) <= 15e3) && this.reconnect()) return;
     if (was && Date.now() - (this.lostAt || 0) > 15e3) { this.lostAt = Date.now(); this.load(true); return; }
     this.emit("state");
     if (was) this.emit("error", "network");
@@ -446,10 +487,22 @@ export class Player extends EventTarget {
     if (!this.current) return;
     if (!this.attached) {
       if (!this.loading) { this.load(); return; }
+      this.cancelReconnect();
       this.token++; this.loading = false; this.emit("state");   // changed their mind while it was loading
       return;
     }
-    if (this.audio.paused) this.play().catch(() => {}); else this.pause();
+    if (this.audio.paused) {
+      const token = this.token;
+      this.play().catch(e => {
+        if (token !== this.token || e?.name === "AbortError") return;
+        if (e?.name === "NotAllowedError") this.emit("error", "play_gesture");
+        else {
+          this.startAt = this.time;
+          this.attached = false;
+          this.load();
+        }
+      });
+    } else this.pause();
   }
 
   pause() {
@@ -530,6 +583,7 @@ export class Player extends EventTarget {
   }
 
   stop() {
+    this.cancelReconnect();
     this.token++;
     this.clearLoop();
     clearTimeout(this.armed); this.armed = 0;

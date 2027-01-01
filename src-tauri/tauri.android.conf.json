@@ -1,0 +1,8 @@
+{
+  "identifier": "app.soundclaude.mobile",
+  "app": {
+    "windows": [
+      { "label": "main", "title": "SoundClaude", "visible": true }
+    ]
+  }
+}

@@ -1,10 +1,14 @@
 mod api;
 mod auth;
+#[cfg(windows)]
 mod discord;
+#[cfg(windows)]
 mod duck;
 mod extras;
+#[cfg(windows)]
 mod linkcard;
 mod offline;
+#[cfg(windows)]
 mod overlay;
 mod pair;
 mod store;
@@ -14,27 +18,41 @@ use api::{Sc, Stream};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+#[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State};
+#[cfg(windows)]
+use tauri::{Emitter, WindowEvent, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[cfg(windows)]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+#[cfg(windows)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+#[cfg(windows)]
 use tauri_plugin_updater::UpdaterExt;
 
 /// The mini player is its own small transparent window ("mini"); the main
 /// window hides while it is shown and keeps playing the audio.
 /// Closing a window hides SoundClaude to the tray instead of quitting (setting).
+#[cfg(windows)]
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static WINDOW_DECIDED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
 const MINI_W: f64 = 460.0;
+#[cfg(windows)]
 const MINI_H: f64 = 152.0;
 
 /// Releases are published on GitHub; the app only checks and links there.
 const REPO_PATH: &str = "/VedSut/SoundClaude/";
+#[cfg(windows)]
 const LATEST_RELEASE: &str = "https://api.github.com/repos/VedSut/SoundClaude/releases/latest";
 
+#[cfg(windows)]
 #[derive(Serialize)]
 struct Update {
     version: String,
@@ -42,6 +60,7 @@ struct Update {
 }
 
 /// A newer release than this build, if GitHub has one.
+#[cfg(windows)]
 #[tauri::command]
 async fn check_update(sc: State<'_, Sc>) -> Result<Option<Update>, String> {
     let res = sc
@@ -66,6 +85,7 @@ async fn check_update(sc: State<'_, Sc>) -> Result<Option<Update>, String> {
 }
 
 /// "v1.2.10" → [1, 2, 10]; anything unparsable counts as 0.
+#[cfg(windows)]
 fn version_key(v: &str) -> Vec<u64> {
     v.trim().trim_start_matches('v')
         .split(['.', '-', '+'])
@@ -84,12 +104,14 @@ async fn status(sc: State<'_, Sc>) -> Result<Status, String> {
     Ok(Status { logged_in: sc.logged_in().await })
 }
 
+#[cfg(windows)]
 #[derive(Serialize)]
 struct Browsers {
     list: Vec<auth::Browser>,
     default: Option<&'static str>,
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn browsers() -> Browsers {
     Browsers { list: auth::browsers(), default: auth::default_browser() }
@@ -98,6 +120,7 @@ fn browsers() -> Browsers {
 /// Opens the chosen browser on the SoundCloud sign-in page and waits until
 /// the user is signed in there. `browser`: an id from `browsers()`, or None
 /// for the Windows default.
+#[cfg(windows)]
 #[tauri::command]
 async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Result<Value, String> {
     auth::login(&sc, browser).await?;
@@ -111,10 +134,10 @@ async fn login(app: AppHandle, sc: State<'_, Sc>, browser: Option<String>) -> Re
 /// Signs in with a session code pasted by the user.
 #[tauri::command]
 async fn login_token(sc: State<'_, Sc>, token: String) -> Result<Value, String> {
-    auth::login_with_token(&sc, &token).await?;
-    sc.get_json("/me", None).await
+    auth::login_with_token(&sc, &token).await
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn cancel_login(sc: State<'_, Sc>) {
     auth::cancel(&sc);
@@ -164,6 +187,7 @@ fn open_external(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 /// Reads and optionally changes "start with Windows".
+#[cfg(windows)]
 #[tauri::command]
 fn autostart(app: AppHandle, on: Option<bool>) -> Result<bool, String> {
     let m = app.autolaunch();
@@ -177,13 +201,19 @@ fn autostart(app: AppHandle, on: Option<bool>) -> Result<bool, String> {
 /// the window: the page inside keeps rendering. Hidden, the page stops drawing
 /// (CSS animations, canvas) and WebView2 is asked to keep its memory low; the
 /// audio keeps playing.
+#[cfg(windows)]
 fn park(w: &WebviewWindow, hidden: bool) {
     park_with(w, hidden, true);
 }
 
 /// `activate: false` is for the overlay: Tauri's show() takes the keyboard
 /// away from whatever is in front, which in a game means losing control.
+#[cfg(windows)]
 fn park_with(w: &WebviewWindow, hidden: bool, activate: bool) {
+    if matches!(w.label(), "main" | "mini") {
+        WINDOW_DECIDED.store(true, Ordering::Relaxed);
+        if hidden && w.label() == "mini" { let _ = w.app_handle().emit("mini-hidden", ()); }
+    }
     #[cfg(windows)]
     let quiet = |shown: bool| {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
@@ -225,6 +255,7 @@ fn park_with(w: &WebviewWindow, hidden: bool, activate: bool) {
 }
 
 
+#[cfg(windows)]
 fn mini_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(w) = app.get_webview_window("mini") {
         return Ok(w);
@@ -249,6 +280,7 @@ fn mini_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 
 /// Shows the mini player (at `x`,`y` if that point is still on a screen,
 /// otherwise in the bottom-right corner) and hides the main window.
+#[cfg(windows)]
 #[tauri::command]
 async fn mini_show(app: AppHandle, pinned: bool, x: Option<i32>, y: Option<i32>) -> Result<(), String> {
     let e = |e: tauri::Error| e.to_string();
@@ -294,6 +326,7 @@ async fn mini_show(app: AppHandle, pinned: bool, x: Option<i32>, y: Option<i32>)
 }
 
 /// Hides the mini player and brings the main window back.
+#[cfg(windows)]
 #[tauri::command]
 async fn mini_hide(app: AppHandle) -> Result<(), String> {
     if let Some(mini) = app.get_webview_window("mini") {
@@ -303,6 +336,7 @@ async fn mini_hide(app: AppHandle) -> Result<(), String> {
     show_main(app)
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn show_main(app: AppHandle) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("no_window")?;
@@ -313,6 +347,7 @@ fn show_main(app: AppHandle) -> Result<(), String> {
 }
 
 /// Keeps the mini player above other windows, or not.
+#[cfg(windows)]
 #[tauri::command]
 fn set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     match app.get_webview_window("mini") {
@@ -321,12 +356,14 @@ fn set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
 }
 
 /// The mini player's close button: to the tray, or quit if that is turned off.
+#[cfg(windows)]
 #[tauri::command]
 fn mini_close(app: AppHandle) {
     if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
@@ -338,12 +375,14 @@ fn mini_close(app: AppHandle) {
     }
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn set_close_to_tray(on: bool) {
     CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
 }
 
 /// Tray tooltip: what is playing.
+#[cfg(windows)]
 #[tauri::command]
 fn set_tray_tooltip(app: AppHandle, text: String) {
     if let Some(t) = app.tray_by_id("main") {
@@ -379,6 +418,7 @@ fn data_save(sc: State<'_, Sc>, name: String, value: Value) -> Result<(), String
 
 /// Replaces all system-wide shortcuts: action → "Control+Alt+Space". Returns
 /// the actions whose keys could not be taken (another program holds them).
+#[cfg(windows)]
 #[tauri::command]
 fn hotkeys_set(app: AppHandle, keys: HashMap<String, String>) -> Vec<String> {
     let gs = app.global_shortcut();
@@ -399,6 +439,7 @@ fn hotkeys_set(app: AppHandle, keys: HashMap<String, String>) -> Vec<String> {
 /// Downloads the new version, checks its signature against the key built into
 /// this one and starts the installer, which closes and reopens SoundClaude.
 /// Emits "update-progress" (0..100). Returns only if something went wrong.
+#[cfg(windows)]
 #[tauri::command]
 async fn update_install(app: AppHandle) -> Result<(), String> {
     let e = |e: tauri_plugin_updater::Error| e.to_string();
@@ -430,18 +471,21 @@ async fn update_install(app: AppHandle) -> Result<(), String> {
 
 /// Turns the Discord status on or off. Off is the default: until the UI calls
 /// this with `true`, nothing looks for Discord at all.
+#[cfg(windows)]
 #[tauri::command]
 fn discord_enable(d: State<'_, discord::Discord>, on: bool) {
     d.enable(on);
 }
 
 /// What Discord should show; None clears it.
+#[cfg(windows)]
 #[tauri::command]
 fn discord_set(d: State<'_, discord::Discord>, playing: Option<discord::Playing>) {
     d.show(playing);
 }
 
 /// Brings the big window back from the tray (and puts the mini player away).
+#[cfg(windows)]
 fn restore_from_tray(app: &AppHandle) {
     if let Some(mini) = app.get_webview_window("mini") {
         if mini.is_visible().unwrap_or(false) {
@@ -452,6 +496,7 @@ fn restore_from_tray(app: &AppHandle) {
     let _ = show_main(app.clone());
 }
 
+#[cfg(windows)]
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Открыть SoundClaude", true, None::<&str>)?;
     let mini = MenuItem::with_id(app, "mini", "Мини-плеер", true, None::<&str>)?;
@@ -487,7 +532,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(windows)]
 pub fn run() {
     tauri::Builder::default()
         // Starting SoundClaude again (Start menu, shortcut, autostart) brings the
@@ -536,7 +581,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
                 let shown = |l: &str| handle.get_webview_window(l).and_then(|w| w.is_visible().ok()).unwrap_or(false);
-                if !shown("main") && !shown("mini") {
+                if !WINDOW_DECIDED.load(Ordering::Relaxed) && !shown("main") && !shown("mini") {
                     let _ = show_main(handle.clone());
                 }
             });
@@ -623,7 +668,7 @@ pub fn run() {
         .expect("error while running SoundClaude");
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::version_key;
 
@@ -634,4 +679,29 @@ mod tests {
         assert!(version_key("v1.0.0") > version_key("0.9.9"));
         assert!(version_key("v0.1.0") <= version_key("0.1.0"));
     }
+}
+
+#[cfg(target_os = "android")]
+#[tauri::mobile_entry_point]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            app.manage(Sc::new(dir));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            status, login_token, logout, api_get, api_send, resolve_stream, waveform,
+            open_external, data_load, data_save,
+            offline::offline_save, offline::offline_list, offline::offline_read,
+            offline::offline_remove, offline::track_audio, extras::resolve_link,
+            extras::lyrics_search, extras::lastfm_status, extras::lastfm_start,
+            extras::lastfm_finish, extras::lastfm_disconnect, extras::lastfm_send,
+            extras::notify, extras::save_picture, extras::save_clip
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to run SoundClaude on Android");
 }

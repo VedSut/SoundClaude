@@ -1,0 +1,67 @@
+:root[data-theme="glass"] {
+  color-scheme:dark;
+  --canvas:#0d1424; --surface:#18243a; --raised:#243249;
+  --ink:#f7fbff; --text:#e5efff; --muted:#bdcbe1; --line:#46546a;
+  --signal:#92ebff; --signal-press:#67cbe8; --wave:#8a9ebc;
+  --on-ink:#0d1826; --hover:#def5ff18; --glass:#c4e7ff19;
+  --scroll:#819fb6; --shade:rgba(207,231,255,.4); --login-wave:#ebf9ff;
+  --pane:linear-gradient(145deg,#ecfaff24,#b7d5ff09 48%,#b4ecff18),#131f36aa;
+  --rim:inset 0 1px 0 #ffffff60,inset 1px 0 0 #e3f6ff29,inset -1px 0 0 #d9e8ff2b,inset 0 -1px 0 #ffffff2e,0 8px 26px #03081633;
+}
+:root[data-theme="glass"] body {
+  background:radial-gradient(ellipse at 4% 12%,#30668599,transparent 58%),
+    radial-gradient(ellipse at 95% 78%,#584586aa,transparent 54%),
+    radial-gradient(ellipse at 35% 110%,#10758688,transparent 48%),var(--canvas);
+}
+:root[data-theme="glass"] :is(.dock,.side,.titlebar .search,.set-group,.hero,.rail,.dlg,.toast,.menu) {
+  background:var(--pane); box-shadow:var(--rim);
+  backdrop-filter:blur(20px) saturate(155%);
+  border:0;
+}
+:root[data-theme="glass"] .titlebar .search {border-radius:22px}
+:root[data-theme="glass"] .dock {border-radius:25px}
+:root[data-theme="glass"] .dock::before {opacity:.18}
+:root[data-theme="glass"] .side {border-radius:26px;margin:6px}
+:root[data-theme="glass"] .android .side {margin:3px 8px 2px;padding:4px 5px;border-radius:32px;gap:0}
+:root[data-theme="glass"] .android .side :is(a[data-route],.side-more) {
+  border-radius:27px;height:51px;transition:background .22s,transform .28s var(--spring);
+}
+:root[data-theme="glass"] .android .side::before,
+:root[data-theme="glass"] .side-indicator {
+  background:linear-gradient(150deg,#d9faff42,#93d1ff16);
+  box-shadow:var(--rim);
+}
+:root[data-theme="glass"] :is(.btn,.play-btn,.chip,.icon-btn,.side a,.side-more):active {transform:scale(.92)}
+:root[data-theme="glass"] :is(.btn-signal,.play-btn,.switch[aria-checked=true]) {
+  color:#081c30; background:linear-gradient(145deg,#d0fbff,#78dcff);
+  box-shadow:inset 0 1px 2px white,0 3px 14px #4ccaff35;
+}
+:root[data-theme="glass"] :is(.chip,.btn-ghost,.track.playing) {background-color:#deefff14;box-shadow:inset 0 1px 0 #ffffff27}
+:root[data-theme="glass"] .stage {background:radial-gradient(ellipse at 40% 15%,color-mix(in srgb,var(--ambient) 48%,#192e46),#101729 78%)}
+:root[data-theme="glass"] .stage-tools .chip[aria-pressed=true] {background:var(--signal);color:var(--on-ink)}
+:root[data-theme="glass"] .android .stage-controls {border-radius:26px;background:var(--pane);box-shadow:var(--rim);padding:10px 4px}
+.theme-card[data-theme-pick="glass"] i {background:linear-gradient(125deg,#22526d,#7795b4 35%,#283355 48%,#74779e);box-shadow:inset 0 1px 2px #ffffff90}
+:root[data-theme="glass"] .android .side::before {
+  content:""; position:absolute; pointer-events:none; inset:4px auto 4px 5px;
+  width:calc((100% - 10px) / 5); border-radius:28px;
+  transform:translateX(var(--tab-x,0)); opacity:0;
+  transition:transform .38s cubic-bezier(.24,1.34,.42,1),opacity .16s;
+}
+:root[data-theme="glass"] .android .side:has([data-route="feed"].active) {--tab-x:0%}
+:root[data-theme="glass"] .android .side:has([data-route="likes"].active) {--tab-x:100%}
+:root[data-theme="glass"] .android .side:has([data-route="playlists"].active) {--tab-x:200%}
+:root[data-theme="glass"] .android .side:has([data-route="offline"].active) {--tab-x:300%}
+:root[data-theme="glass"] .android .side:has(.side-more:is(.active,[aria-expanded=true])) {--tab-x:400%}
+:root[data-theme="glass"] .android .side:has(.active:not([data-route="search"]),[aria-expanded=true])::before {opacity:1}
+:root[data-theme="glass"] .android .side :is(a[data-route].active,.side-more.active,.side-more[aria-expanded=true]) {
+  background:transparent; color:var(--ink); font-weight:650;
+}
+:root[data-theme="glass"] .android .side .side-more {position:relative}
+:root[data-theme="glass"] .android.calm .side::before {transition:none}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="glass"] .android .side::before {transition:none}
+}
+.theme-card[data-theme-pick="glass"] i::before {
+  border-radius:20px; background:#e2f7ff26;
+  box-shadow:inset 0 1px 0 #ffffff8c,inset 0 -1px 0 #ffffff45;
+}

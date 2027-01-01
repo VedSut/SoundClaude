@@ -14,6 +14,7 @@ import app.soundclaude.android.core.explain
 import app.soundclaude.android.core.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -22,6 +23,7 @@ import java.io.IOException
 
 /** Tracks saved for listening without a connection, in the app's private folder. */
 object Offline : Live() {
+    private val downloads = Array(32) { kotlinx.coroutines.sync.Mutex() }
     @Serializable private data class Item(val track: Track, val bytes: Long = 0)
     private const val LIMIT = 400_000_000L
 
@@ -103,7 +105,9 @@ object Offline : Live() {
         return out
     }
 
-    private suspend fun download(id: String, to: File) {
+    private suspend fun download(id: String, to: File) =
+        downloads[(to.absolutePath.hashCode() and Int.MAX_VALUE) % downloads.size].withLock {
+        if (to.isFile && to.length() >= 1024) return@withLock
         val part = File(to.path + ".part")
         try {
             val s = Api.stream(id)
@@ -116,7 +120,8 @@ object Offline : Live() {
             }
             if (part.length() < 1024) throw ScError("no_stream")
             if (!part.renameTo(to)) throw ScError("offline_disk")
-        } finally { part.delete() }
+        } catch (_: IOException) { throw ScError("offline_disk") }
+        finally { part.delete() }
     }
 
     // ------------------------------------------------------------ saving
@@ -151,6 +156,11 @@ object Offline : Live() {
                     val code = codeOf(e)
                     error = why[code] ?: explain(code)
                     if (code == "network" || code == "offline_disk") { done += waiting.size; waiting.clear(); break }
+                } catch (_: IOException) {
+                    error = why["offline_disk"].orEmpty()
+                    done += waiting.size
+                    waiting.clear()
+                    break
                 }
                 waiting.removeFirst(); done++
             }

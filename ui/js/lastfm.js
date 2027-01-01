@@ -7,12 +7,14 @@ import { names } from "./lyrics.js";
 let user = null;
 const ready = invoke("lastfm_status").then((n) => { user = n; }).catch(() => {});
 
-let flushing = false;
-async function flush(add) {
+let operations = Promise.resolve();
+function flush(add) {
+  operations = operations.then(() => flushQueue(add)).catch(e => console.warn("lastfm:", e));
+  return operations;
+}
+async function flushQueue(add) {
   const list = (await invoke("data_load", { name: "lastfm-queue" }).catch(() => null)) || [];
   if (add) { list.push(add); await invoke("data_save", { name: "lastfm-queue", value: list.slice(-200) }).catch(() => {}); }
-  if (flushing) return;
-  flushing = true;
   try {
     for (;;) {
       const cur = (await invoke("data_load", { name: "lastfm-queue" })) || [];
@@ -27,7 +29,6 @@ async function flush(add) {
       await invoke("data_save", { name: "lastfm-queue", value: now.slice(1) });
     }
   } catch (e) { console.warn("lastfm:", e); }
-  flushing = false;
 }
 
 export function watch(player) {

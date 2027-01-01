@@ -270,7 +270,7 @@ class SoundChain(private val set: SoundSettings, private val sr: Int) {
 
 /** Measures how loud each track is and remembers it for the next time. */
 class Loudness(known: Map<String, Float>, private val save: (Map<String, Float>) -> Unit) {
-    val known = LinkedHashMap(known)
+    val known: MutableMap<String, Float> = java.util.Collections.synchronizedMap(LinkedHashMap(known))
     var id: String? = null; private set
     private val blocks = ArrayList<Double>()
     val count get() = blocks.size
@@ -291,10 +291,13 @@ class Loudness(known: Map<String, Float>, private val save: (Map<String, Float>)
     fun keep(lufs: Float) {
         val id = id ?: return
         if (blocks.size < 30 || blocks.size % 15 != 0) return
-        known.remove(id)                                     // newest last
-        known[id] = Math.round(lufs * 10) / 10f
-        if (known.size > 3000) known.keys.take(500).forEach { known.remove(it) }
-        save(known)
+        val snapshot = synchronized(known) {
+            known.remove(id)
+            known[id] = Math.round(lufs * 10) / 10f
+            if (known.size > 3000) known.keys.take(500).forEach { known.remove(it) }
+            known.toMap()
+        }
+        save(snapshot)
     }
 
     private companion object { const val TARGET = -12f; const val TYPICAL = -9f }

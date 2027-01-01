@@ -51,7 +51,12 @@ import androidx.media3.common.Player as MPlayer
 /** Our player as Android sees it: lock screen, headset, watch, car. */
 @OptIn(UnstableApi::class)
 class SystemPlayer : SimpleBasePlayer(Looper.getMainLooper()) {
-    init { Player.on(Ev.Track, Ev.State, Ev.Queue, Ev.Modes, Ev.Seek, Ev.Rate) { invalidateState() } }
+    private val unsubscribe = Player.on(Ev.Track, Ev.State, Ev.Queue, Ev.Modes, Ev.Seek, Ev.Rate) { invalidateState() }
+    fun detach() { unsubscribe() }
+    override fun handleRelease(): com.google.common.util.concurrent.ListenableFuture<*> {
+        detach()
+        return done
+    }
 
     private fun item(q: QItem): MediaItemData {
         val t = q.track
@@ -65,7 +70,7 @@ class SystemPlayer : SimpleBasePlayer(Looper.getMainLooper()) {
     override fun getState(): State {
         val cur = Player.current
         val b = State.Builder().setAvailableCommands(MPlayer.Commands.Builder().addAll(
-            MPlayer.COMMAND_PLAY_PAUSE, MPlayer.COMMAND_PREPARE, MPlayer.COMMAND_STOP, MPlayer.COMMAND_SEEK_TO_DEFAULT_POSITION, MPlayer.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            MPlayer.COMMAND_RELEASE, MPlayer.COMMAND_PLAY_PAUSE, MPlayer.COMMAND_PREPARE, MPlayer.COMMAND_STOP, MPlayer.COMMAND_SEEK_TO_DEFAULT_POSITION, MPlayer.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             MPlayer.COMMAND_SEEK_TO_NEXT, MPlayer.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, MPlayer.COMMAND_SEEK_TO_PREVIOUS, MPlayer.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             MPlayer.COMMAND_SEEK_BACK, MPlayer.COMMAND_SEEK_FORWARD, MPlayer.COMMAND_SET_SHUFFLE_MODE, MPlayer.COMMAND_SET_REPEAT_MODE,
             MPlayer.COMMAND_GET_CURRENT_MEDIA_ITEM, MPlayer.COMMAND_GET_TIMELINE, MPlayer.COMMAND_GET_METADATA, MPlayer.COMMAND_SET_MEDIA_ITEM, MPlayer.COMMAND_CHANGE_MEDIA_ITEMS).build())
@@ -122,7 +127,7 @@ class PlaybackService : MediaSessionService() {
             }
         }).build()
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.channel_player).build().apply { setSmallIcon(R.drawable.ic_bars) })
-        Player.on(Ev.Track, Ev.State) { buttons() }
+        unsubscribe = Player.on(Ev.Track, Ev.State) { buttons() }
         buttons()
     }
 
@@ -139,7 +144,13 @@ class PlaybackService : MediaSessionService() {
         if (!Prefs.keepPlaying) Player.pause()
         if (!Player.playing && !Player.loading) { Link.release(); stopSelf() }
     }
-    override fun onDestroy() { session?.run { player.release(); release() }; session = null; super.onDestroy() }
+    private var unsubscribe: (() -> Unit)? = null
+    override fun onDestroy() {
+        unsubscribe?.invoke(); unsubscribe = null
+        session?.run { (player as? SystemPlayer)?.detach(); player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
 }
 
 /** Keeps the service connected while there is a screen or music. */

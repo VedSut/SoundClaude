@@ -42,6 +42,11 @@ suspend fun Call.await(): Response = suspendCancellableCoroutine { c ->
  * SoundCloud through the API its own website uses (api-v2). The signed-in
  * session is the website's `oauth_token`. A port of src-tauri/src/api.rs.
  */
+internal fun decodeSessionUser(text: String): User =
+    try { json.decodeFromString<User>(text) }
+    catch (_: kotlinx.serialization.SerializationException) { throw ScError("bad_response") }
+    catch (_: IllegalArgumentException) { throw ScError("bad_response") }
+
 object Api {
     private const val BASE = "https://api-v2.soundcloud.com"
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -97,7 +102,7 @@ object Api {
             res.use {
                 if (it.isSuccessful) {
                     val text = body(it)
-                    return runCatching { json.decodeFromString<User>(text) }.getOrElse { throw ScError("bad_response") }
+                    return decodeSessionUser(text)
                 }
                 if (it.code != 401) throw ScError("http_${it.code}")
             }
@@ -117,8 +122,8 @@ object Api {
         clientId?.let { if (it != stale) return it }
         return refresh.withLock {
             clientId?.let { if (it != stale || System.currentTimeMillis() - refreshedAt < 60_000) return it }
-            refreshedAt = System.currentTimeMillis()
             val id = scrape()
+            refreshedAt = System.currentTimeMillis()
             clientId = id
             Store.save("client", Client(id))
             id

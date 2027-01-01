@@ -159,6 +159,9 @@ private fun Tools(ctx: Context, extra: String, set: (String) -> Unit) = Chips(Mo
         val c = if (on) C.onInk else C.text; Glyph(icon, 19.dp, c); T(label, Type.chip, c, 1)
     }
     tool(Icons.queue, "Очередь") { queueSheet() }
+    tool(Icons.check, "Сохранить момент") { app.soundclaude.android.features.Moments.add() }
+    tool(Icons.text, "Мои моменты") { momentsMenu() }
+    tool(Icons.offline, "Микс в дорогу") { journeyMenu() }
     tool(Icons.text, "Текст", extra == "lyrics") { set("lyrics") }
     tool(Icons.settings, if (Player.tone.rate == 1f) "Звук" else rateText(Player.tone.rate), Player.tone != Tones.plain) { toneSheet() }
     tool(Icons.bass, "Бас", Prefs.bass) { val on = !Prefs.bass; Prefs.set("bass", on); Player.applySound(); Say(if (on) "Бас усилен" else "Бас обычный") }

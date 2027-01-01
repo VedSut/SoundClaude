@@ -293,3 +293,26 @@ a.btn { text-decoration: none; }
 .radio-qr { width: 220px; min-height: 220px; }
 .radio-qr .ph-qr { margin: 0; }
 .radio-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* ---------- joke boss fight ---------- */
+.boss-lock {
+  position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column;
+  background: #0c0d0f; color: #E6E8EB; padding: 18px 24px 20px; gap: 12px; user-select: none;
+}
+.boss-head { text-align: center; }
+.boss-warn { font: 700 12px/1.2 var(--display); letter-spacing: .16em; color: #FF5500; }
+.boss-title { margin-top: 6px; font: 700 clamp(16px, 2vw, 24px)/1.2 var(--display); letter-spacing: -.02em; }
+.boss-sub { margin-top: 4px; font: 500 12.5px/1.3 var(--ui); color: #9aa0a6; }
+.boss-bars { display: flex; align-items: center; gap: 16px; max-width: 980px; width: 100%; margin: 0 auto; }
+.boss-hp { position: relative; flex: 1; height: 24px; background: #1e2024; border: 1.5px solid #35383f; overflow: hidden; }
+.boss-hp-fill { position: absolute; inset: 0; background: #FF5500; transform-origin: left center; }
+.boss-hp-txt { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; height: 100%; font: 700 11px/1 var(--ui); letter-spacing: .08em; color: #fff; font-variant-numeric: tabular-nums; }
+.boss-lives { display: flex; gap: 8px; flex: none; }
+.boss-lives i { width: 16px; height: 16px; border: 2px solid #FF5500; display: block; }
+.boss-lives i.on { background: #FF5500; }
+.boss-canvas { flex: 1; min-height: 260px; width: 100%; max-width: 980px; margin: 0 auto; border: 1.5px solid #2b2e35; cursor: crosshair; touch-action: none; }
+.boss-msg { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(12, 13, 15, .86); text-align: center; padding: 24px; }
+.boss-msg[hidden] { display: none; }
+.boss-msg-title { font: 700 32px/1.1 var(--display); color: #FF5500; letter-spacing: .04em; }
+.boss-msg-sub { font: 500 15px/1.4 var(--ui); color: #E6E8EB; }
+.boss-msg-actions { display: flex; gap: 10px; margin-top: 8px; }

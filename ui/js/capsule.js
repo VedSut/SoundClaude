@@ -19,7 +19,8 @@ export function back(now, n) {
  */
 export function pick(stats, likes, now) {
   const liked = likes.filter((l) => l.track && !isNaN(new Date(l.at))).map((l) => ({ day: key(new Date(l.at)), track: l.track }));
-  const first = Math.min(...liked.map((l) => +l.day.slice(0, 4)), now.getFullYear());
+  const first = Math.min(...liked.map((l) => +l.day.slice(0, 4)),
+    ...Object.keys(stats.days).map(day => +day.slice(0, 4)).filter(Number.isFinite), now.getFullYear());
   const ago = [...AGO];
   for (let n = 2; n <= now.getFullYear() - first; n++) ago.push([n * 12, years(n)]);
 

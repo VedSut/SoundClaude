@@ -19,6 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Small JSON files in the app's private folder; names as on the desktop. */
 object Store {
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
     lateinit var dir: File
         private set
 
@@ -29,7 +30,7 @@ object Store {
 
     fun file(name: String) = File(dir, "$name.json")
 
-    fun text(name: String): String? = runCatching { file(name).readText() }.getOrNull()
+    fun text(name: String): String? = pending[name] ?: runCatching { file(name).readText() }.getOrNull()
 
     inline fun <reified T> load(name: String): T? =
         text(name)?.let { runCatching { json.decodeFromString<T>(it) }.getOrNull() }
@@ -37,16 +38,21 @@ object Store {
     inline fun <reified T> save(name: String, value: T) = write(name, json.encodeToString(value))
 
     fun write(name: String, text: String) {
+        pending[name] = text
         disk.launch {
             runCatching {
                 val tmp = File(dir, "$name.tmp")
                 tmp.writeText(text)
-                if (!tmp.renameTo(file(name))) { file(name).delete(); tmp.renameTo(file(name)) }
+                if (!tmp.renameTo(file(name))) { file(name).delete(); check(tmp.renameTo(file(name))) }
+                pending.remove(name, text)
             }
         }
     }
 
-    fun remove(name: String) { disk.launch { file(name).delete() } }
+    fun remove(name: String) {
+        pending[name] = ""
+        disk.launch { if (file(name).delete() || !file(name).exists()) pending.remove(name, "") }
+    }
 }
 
 /** Settings. Reading one in a composable makes the composable follow it. */
