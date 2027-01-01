@@ -148,7 +148,19 @@ pub async fn login(sc: &Sc, browser: Option<String>) -> Result<(), String> {
     let result = run(sc, &b, &sc.dir, &mut rx).await;
     sc.cancel_login.lock().unwrap().take();
     let token = result?;
-    sc.set_session(Some(Session { oauth_token: token })).await
+    sc.set_session(Some(Session { oauth_token: token, user: None, browser: b.id.to_string() })).await
+}
+
+/// The session a browser holds right now, without opening it or waiting:
+/// SoundCloud renews it there while ours grows old. `id`: the browser ours
+/// came from, or empty for the default one.
+pub async fn browser_session(id: &str, dir: &Path) -> Option<String> {
+    let id = if id.is_empty() { default_browser()? } else { id };
+    let b = browsers().into_iter().find(|b| b.id == id)?;
+    match read_profile(&b, dir).await {
+        Found::Token(t) => Some(t),
+        _ => None,
+    }
 }
 
 /// Sign-in with a session code the user copied from their browser by hand:
@@ -158,7 +170,7 @@ pub async fn login_with_token(sc: &Sc, raw: &str) -> Result<(), String> {
     if !sc.token_works(&token).await? {
         return Err("token_rejected".into());
     }
-    sc.set_session(Some(Session { oauth_token: token })).await
+    sc.set_session(Some(Session { oauth_token: token, ..Default::default() })).await
 }
 
 /// Accepts the bare value, `oauth_token=…`, `OAuth …` or a quoted copy.

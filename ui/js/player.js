@@ -342,7 +342,7 @@ export class Player extends EventTarget {
       this.attached = false;
       this.emit("state");
       // music that runs by itself steps over a track that will not play
-      if (auto && ["no_stream", "http_403", "http_404", ...(navigator.onLine ? [] : ["network"])].includes(code) && ++this.failures < 5) { this.next(true); return; }
+      if (auto && ["no_stream", "access_denied", "http_403", "http_404", ...(navigator.onLine ? [] : ["network"])].includes(code) && ++this.failures < 5) { this.next(true); return; }
       this.emit("error", code);
     }
   }

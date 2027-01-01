@@ -22,6 +22,16 @@ test("two tastes", () => {
   assert.equal(blend(a, b, r, 3).length, 3);
 });
 
+const { remoteRows } = await import("../ui/js/playlists.js");
+test("the add dialog never hides a failed load", () => {
+  const list = [{ id: 7, title: "a<b", track_count: 2 }];
+  assert.match(remoteRows(list, false), /data-pick="sc:7".*a&lt;b/);
+  assert.doesNotMatch(remoteRows(list, false), /не загрузилась/);
+  assert.match(remoteRows(list, true), /data-pick="sc:7".*не загрузилась/);
+  assert.match(remoteRows([], true), /не загрузилась/);
+  assert.equal(remoteRows([], false), "");
+});
+
 const track = (id) => ({ id, title: "t" + id });
 const ids = (s) => s.tracks.map((t) => t.id);
 

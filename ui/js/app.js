@@ -303,7 +303,8 @@ async function act(fn) {
 }
 
 async function addToPlaylist(t) {
-  const msg = await lists.addDialog(t, async () => { const a = await accountLists(); return [...a.mine, ...a.saved].filter((p) => p.kind !== "system-playlist"); },
+  // asked for anew: the playlist may have been made on the site a moment ago
+  const msg = await lists.addDialog(t, async () => { const a = await accountLists(0); return { list: [...a.mine, ...a.saved].filter((p) => p.kind !== "system-playlist"), partly: a.partly }; },
     async (id) => (await loadPlaylist(id)).tracks);
   // the page behind the dialog may be showing the very list that has changed
   const r = parseRoute();
@@ -311,14 +312,15 @@ async function addToPlaylist(t) {
   return msg;
 }
 
-/** The account's playlists and albums, and the ones it has saved. */
-async function accountLists() {
+/** The account's playlists and albums, and the ones it has saved. `ttl`: how old
+    a remembered answer may be, 0 to always ask SoundCloud. */
+async function accountLists(ttl) {
   const all = (key, path) => cached(key, async () => {
     let p = await page(path, { linked_partitioning: "1", limit: "50" });
     const items = [...p.items];
     for (let n = 0; n < 5 && p.next; n++) { p = await page(p.next); items.push(...p.items); }
     return items.map(playlistOf).filter(Boolean);
-  });
+  }, ttl);
   const [own, lib] = await Promise.allSettled([all("own", `/users/${state.me.id}/playlists_without_albums`), all("library", "/me/library/all")]);
   if (own.status === "rejected" && lib.status === "rejected") throw own.reason;
   const seen = new Set(), fresh = (p) => !seen.has(pid(p)) && seen.add(pid(p));
@@ -2122,9 +2124,12 @@ async function boot() {
   let me = null;
   if (st.logged_in) {
     try { me = await get("/me"); } catch (e) {
-      // no connection: open as the last account, so saved tracks can play
-      if (e === "network" || e === "no_client_id") { try { me = JSON.parse(localStorage.getItem("sc.me") || "null"); } catch {} }
-      if (me) { history.replaceState(null, "", "#/offline"); setTimeout(() => toast("Нет интернета. Играют треки, сохранённые офлайн."), 1500); }
+      // anything but a session that is over: open as the last account, without
+      // a connection at the saved tracks, which can still play
+      const over = ["session_expired", "not_logged_in", "http_401"].includes(e);
+      if (!over) { try { me = JSON.parse(localStorage.getItem("sc.me") || "null"); } catch {} }
+      if (me && e !== "network" && e !== "no_client_id") setTimeout(() => toast(explain(e)), 1500);
+      else if (me) { history.replaceState(null, "", "#/offline"); setTimeout(() => toast("Нет интернета. Играют треки, сохранённые офлайн."), 1500); }
       else showLoginError(explain(e));
     }
   }
