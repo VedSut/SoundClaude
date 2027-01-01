@@ -17,6 +17,19 @@ pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Session {
     pub oauth_token: String,
+    /// Whose session it is: a renewed one must belong to the same account.
+    pub user: Option<u64>,
+    /// The browser it was read from; empty for a code or a phone.
+    pub browser: String,
+}
+
+/// What a rejected request turned out to mean.
+enum Verdict {
+    /// The session is fine, only this request was refused.
+    Denied,
+    /// There is a newer session to repeat the request with.
+    Renewed(String),
+    Over,
 }
 
 /// session.json as it is on disk: the token encrypted for this Windows user.
@@ -27,24 +40,29 @@ struct Stored {
     sealed: String,
     #[serde(default, skip_serializing)]
     oauth_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<u64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    browser: String,
 }
 
 fn save_session(path: &std::path::Path, s: &Session) -> Result<(), String> {
     let sealed = crate::auth::seal(&s.oauth_token).ok_or("session_seal")?;
-    store::save(path, &Stored { sealed, ..Default::default() })
+    store::save(path, &Stored { sealed, user: s.user, browser: s.browser.clone(), ..Default::default() })
 }
 
 fn load_session(path: &std::path::Path) -> Option<Session> {
     let stored: Stored = store::load(path)?;
     if !stored.sealed.is_empty() {
+        let (user, browser) = (stored.user, stored.browser);
         return crate::auth::unseal(&stored.sealed)
             .filter(|t| !t.is_empty())
-            .map(|oauth_token| Session { oauth_token });
+            .map(|oauth_token| Session { oauth_token, user, browser });
     }
     if stored.oauth_token.is_empty() {
         return None;
     }
-    let s = Session { oauth_token: stored.oauth_token };
+    let s = Session { oauth_token: stored.oauth_token, ..Default::default() };
     let _ = save_session(path, &s);
     Some(s)
 }
@@ -62,6 +80,9 @@ pub struct Sc {
     /// Held only while the client id is re-read from soundcloud.com, so other
     /// requests keep using the current id meanwhile.
     cid_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
+    /// Held while a rejected session is looked into: pages send several
+    /// requests at once, and one answer serves them all.
+    recovery: tokio::sync::Mutex<()>,
     pub cancel_login: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -86,6 +107,7 @@ impl Sc {
             session: tokio::sync::Mutex::new(session),
             client_id: tokio::sync::Mutex::new(cached.map(|c| c.client_id).filter(|c| !c.is_empty())),
             cid_refresh: tokio::sync::Mutex::new(None),
+            recovery: tokio::sync::Mutex::new(()),
             cancel_login: Mutex::new(None),
         }
     }
@@ -111,6 +133,54 @@ impl Sc {
         if guard.as_ref().is_some_and(|s| s.oauth_token == token) {
             store::remove(&self.dir.join("session.json"));
             *guard = None;
+        }
+    }
+
+    /// SoundCloud answered 401. That alone does not end the session: single
+    /// tracks and streams are refused this way too. Only /me decides, and if
+    /// it says no, the browser may already hold a newer session of the same
+    /// account. An error means nobody could tell, and the session stays.
+    async fn recover(&self, dead: &str) -> Result<Verdict, String> {
+        let _one = self.recovery.lock().await;
+        let now = self.session.lock().await.clone();
+        let Some(s) = now else { return Ok(Verdict::Over) };
+        if s.oauth_token != dead {
+            return Ok(Verdict::Renewed(s.oauth_token));
+        }
+        if self.token_user(dead).await?.is_some() {
+            return Ok(Verdict::Denied);
+        }
+        if let Some(user) = s.user {
+            if let Some(t) = crate::auth::browser_session(&s.browser, &self.dir).await {
+                if self.adopt(dead, &t, user).await? {
+                    return Ok(Verdict::Renewed(t));
+                }
+            }
+        }
+        self.clear_session_if(dead).await;
+        Ok(Verdict::Over)
+    }
+
+    /// Puts `fresh` in place of `dead` if it works and is the same account's.
+    async fn adopt(&self, dead: &str, fresh: &str, user: u64) -> Result<bool, String> {
+        if fresh == dead || self.token_user(fresh).await? != Some(user) {
+            return Ok(false);
+        }
+        let mut guard = self.session.lock().await;
+        // signed out or in again meanwhile: that choice stands
+        let Some(s) = guard.as_mut().filter(|s| s.oauth_token == dead) else { return Ok(false) };
+        s.oauth_token = fresh.to_string();
+        let _ = save_session(&self.dir.join("session.json"), s);
+        Ok(true)
+    }
+
+    /// Notes whose session this is, once /me has said so.
+    async fn remember_user(&self, me: &Value) {
+        let Some(id) = me.get("id").and_then(Value::as_u64) else { return };
+        let mut guard = self.session.lock().await;
+        if let Some(s) = guard.as_mut().filter(|s| s.user.is_none()) {
+            s.user = Some(id);
+            let _ = save_session(&self.dir.join("session.json"), s);
         }
     }
 
@@ -141,32 +211,40 @@ impl Sc {
     /// Does SoundCloud accept this session? Ok(false) only on a clear 401
     /// with a working client id.
     pub async fn token_works(&self, token: &str) -> Result<bool, String> {
+        Ok(self.token_user(token).await?.is_some())
+    }
+
+    /// The account a token belongs to; None only on a clear 401.
+    async fn token_user(&self, token: &str) -> Result<Option<u64>, String> {
         let mut cid = self.client_id(None).await?;
         for attempt in 0..2 {
             let mut url = url::Url::parse(&format!("{API}/me")).map_err(|_| "bad_path")?;
             set_params(&mut url, [("client_id", cid.as_str())]);
             let res = self
                 .http
-                .get(url)
+                .get(aim(url))
                 .header(header::AUTHORIZATION, format!("OAuth {token}"))
                 .header(header::ORIGIN, "https://soundcloud.com")
                 .send()
                 .await
                 .map_err(|_| "network")?;
             match res.status() {
-                s if s.is_success() => return Ok(true),
+                s if s.is_success() => {
+                    let me: Value = res.json().await.map_err(|_| "bad_response")?;
+                    return me.get("id").and_then(Value::as_u64).map(Some).ok_or("bad_response".into());
+                }
                 StatusCode::UNAUTHORIZED if attempt == 0 => {
                     let fresh = self.client_id(Some(&cid)).await?;
                     if fresh == cid {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     cid = fresh;
                 }
-                StatusCode::UNAUTHORIZED => return Ok(false),
+                StatusCode::UNAUTHORIZED => return Ok(None),
                 s => return Err(format!("http_{}", s.as_u16())),
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     async fn scrape_client_id(&self) -> Result<String, String> {
@@ -218,17 +296,17 @@ impl Sc {
     }
 
     /// Authorised request. A 401 first gets a fresh client id; if the id was
-    /// fine, the session was rejected and the user is signed out. A 403 is an
-    /// ordinary answer (private, geo-blocked) and is returned as is.
+    /// fine, `recover` finds out whether the session is really over. A 403 is
+    /// an ordinary answer (private, geo-blocked) and is returned as is.
     async fn send(&self, method: Method, mut url: url::Url, body: Option<&Value>) -> Result<reqwest::Response, String> {
-        let token = self.session.lock().await.as_ref().map(|s| s.oauth_token.clone());
+        let mut token = self.session.lock().await.as_ref().map(|s| s.oauth_token.clone());
         let mut cid = self.client_id(None).await?;
-        let mut retried = false;
+        let (mut retried, mut renewed) = (false, false);
         loop {
             set_params(&mut url, [("client_id", cid.as_str())]);
             let mut req = self
                 .http
-                .request(method.clone(), url.clone())
+                .request(method.clone(), aim(url.clone()))
                 .header(header::ACCEPT, "application/json, text/javascript, */*; q=0.1")
                 .header(header::ORIGIN, "https://soundcloud.com")
                 .header(header::REFERER, "https://soundcloud.com/");
@@ -247,14 +325,18 @@ impl Sc {
                 match self.client_id(Some(&cid)).await {
                     Ok(fresh) if fresh != cid => { cid = fresh; continue; }
                     Ok(_) => {}                // the id is fine: the session is not
-                    Err(_) => return Ok(res),  // cannot tell; do not sign out
+                    Err(e) => return Err(e),   // cannot tell; do not sign out
                 }
             }
-            if let Some(t) = &token {
-                self.clear_session_if(t).await;
-                return Err("session_expired".into());
+            let Some(t) = &token else { return Ok(res) };
+            if renewed {
+                return Err("access_denied".into());
             }
-            return Ok(res);
+            match self.recover(t).await? {
+                Verdict::Denied => return Err("access_denied".into()),
+                Verdict::Renewed(t) => { token = Some(t); renewed = true; }
+                Verdict::Over => return Err("session_expired".into()),
+            }
         }
     }
 
@@ -265,7 +347,11 @@ impl Sc {
         if !status.is_success() {
             return Err(format!("http_{}", status.as_u16()));
         }
-        res.json().await.map_err(|_| "bad_response".into())
+        let v: Value = res.json().await.map_err(|_| "bad_response")?;
+        if path == "/me" {
+            self.remember_user(&v).await;
+        }
+        Ok(v)
     }
 
     /// A change on the account (like, follow, playlist). Returns what SoundCloud
@@ -414,6 +500,20 @@ fn allowed_action(method: &str, path: &str) -> bool {
     }
 }
 
+/// Where a request goes: SoundCloud, or in tests a server on this computer.
+#[cfg(not(test))]
+fn aim(url: url::Url) -> url::Url {
+    url
+}
+#[cfg(test)]
+fn aim(mut url: url::Url) -> url::Url {
+    let port = tests::PORT.with(|p| p.get());
+    url.set_scheme("http").unwrap();
+    url.set_host(Some("127.0.0.1")).unwrap();
+    url.set_port(Some(port)).unwrap();
+    url
+}
+
 fn set_params<'a>(url: &mut url::Url, params: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let params: Vec<(&str, &str)> = params.into_iter().collect();
     let kept: Vec<(String, String)> = url
@@ -449,6 +549,93 @@ fn find_client_id(js: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+
+    thread_local!(pub static PORT: std::cell::Cell<u16> = const { std::cell::Cell::new(9) });
+
+    /// SoundCloud with two working tokens, "good" (account 1) and "other"
+    /// (account 2). Track 5 is refused to everyone; "down" finds /me broken.
+    async fn signed_in(name: &str, token: &str) -> Sc {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        PORT.with(|p| p.set(server.local_addr().unwrap().port()));
+        std::thread::spawn(move || {
+            for c in server.incoming() {
+                let Ok(mut c) = c else { continue };
+                let (mut text, mut buf) = (String::new(), [0u8; 2048]);
+                while !text.contains("\r\n\r\n") {
+                    match c.read(&mut buf) {
+                        Ok(n) if n > 0 => text.push_str(&String::from_utf8_lossy(&buf[..n])),
+                        _ => break,
+                    }
+                }
+                let me = text.starts_with("GET /me?");
+                let (status, body) = if me && text.contains("OAuth down") {
+                    ("503 Unavailable", "{}")
+                } else if text.starts_with("GET /tracks/5?") {
+                    ("401 Unauthorized", "{}")
+                } else if text.contains("OAuth good") {
+                    ("200 OK", r#"{"id":1}"#)
+                } else if text.contains("OAuth other") {
+                    ("200 OK", r#"{"id":2}"#)
+                } else {
+                    ("401 Unauthorized", "{}")
+                };
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("soundclaude-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        store::save(&dir.join("client.json"), &Cached { client_id: "x".repeat(32) }).unwrap();
+        let sc = Sc::new(dir);
+        // the client id counts as just refreshed, so nothing asks the real site
+        *sc.cid_refresh.lock().await = Some(std::time::Instant::now());
+        sc.set_session(Some(Session { oauth_token: token.into(), ..Default::default() })).await.unwrap();
+        sc
+    }
+    fn on_disk(sc: &Sc) -> Option<Session> {
+        load_session(&sc.dir.join("session.json"))
+    }
+
+    #[tokio::test]
+    async fn one_refused_track_does_not_sign_out() {
+        let sc = signed_in("refused", "good").await;
+        assert_eq!(sc.get_json("/tracks/5", None).await.unwrap_err(), "access_denied");
+        assert!(sc.logged_in().await && on_disk(&sc).is_some());
+        std::fs::remove_dir_all(&sc.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn trouble_at_soundcloud_does_not_sign_out() {
+        let sc = signed_in("down", "down").await;
+        assert_eq!(sc.get_json("/tracks/5", None).await.unwrap_err(), "http_503");
+        assert!(sc.logged_in().await && on_disk(&sc).is_some());
+        std::fs::remove_dir_all(&sc.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dead_session_signs_out() {
+        let sc = signed_in("dead", "dead").await;
+        assert_eq!(sc.get_json("/me", None).await.unwrap_err(), "session_expired");
+        assert!(!sc.logged_in().await && on_disk(&sc).is_none());
+        std::fs::remove_dir_all(&sc.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_same_account_renews() {
+        let sc = signed_in("renew", "dead").await;
+        assert!(!sc.adopt("dead", "other", 1).await.unwrap());
+        assert!(!sc.adopt("dead", "dead", 1).await.unwrap());
+        assert!(sc.adopt("dead", "good", 1).await.unwrap());
+        assert_eq!(on_disk(&sc).unwrap().oauth_token, "good");
+        // a request still holding the old token is repeated with the new one
+        assert!(matches!(sc.recover("dead").await, Ok(Verdict::Renewed(t)) if t == "good"));
+        sc.get_json("/me", None).await.unwrap();
+        assert_eq!(on_disk(&sc).unwrap().user, Some(1));
+        // signed out meanwhile: stays signed out
+        sc.set_session(None).await.unwrap();
+        assert!(!sc.adopt("good", "other", 2).await.unwrap());
+        std::fs::remove_dir_all(&sc.dir).unwrap();
+    }
 
     #[test]
     fn only_likes_and_follows() {

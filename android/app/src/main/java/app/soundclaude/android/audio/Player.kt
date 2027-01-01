@@ -390,7 +390,7 @@ object Player {
                 loading = false; attached = false
                 emit(Ev.State)
                 // music that runs by itself steps over a track that will not play
-                val skip = code in setOf("no_stream", "http_403", "http_404") || (code == "network" && !Offline.online())
+                val skip = code in setOf("no_stream", "access_denied", "http_403", "http_404") || (code == "network" && !Offline.online())
                 if (auto && skip && ++failures < 5) next(true) else onError(code)
             }
         }

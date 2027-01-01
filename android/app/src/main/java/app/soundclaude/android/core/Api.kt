@@ -63,6 +63,7 @@ object Api {
     @Volatile private var clientId: String? = null
     private val refresh = Mutex()
     private var refreshedAt = 0L
+    private val recovery = Mutex()
 
     fun init() {
         token = Store.load<Sealed>("session")?.sealed?.let(Vault::open)?.ifEmpty { null }
@@ -94,7 +95,10 @@ object Api {
             val url = "$BASE/me".toHttpUrlOrNull()!!.newBuilder().addQueryParameter("client_id", cid).build()
             val res = http.newCall(Request.Builder().url(url).header("Authorization", "OAuth $t").header("Origin", "https://soundcloud.com").build()).await()
             res.use {
-                if (it.isSuccessful) return json.decodeFromString(body(it))
+                if (it.isSuccessful) {
+                    val text = body(it)
+                    return runCatching { json.decodeFromString<User>(text) }.getOrElse { throw ScError("bad_response") }
+                }
                 if (it.code != 401) throw ScError("http_${it.code}")
             }
             val fresh = clientId(cid)
@@ -141,7 +145,11 @@ object Api {
         return u.newBuilder().apply { query?.forEach { (k, v) -> setQueryParameter(k, v) } }.build()
     }
 
-    /** A 401 first gets a fresh client id; only then does it mean the session is over. */
+    /**
+     * A 401 first gets a fresh client id. Even then it does not end the session:
+     * single tracks and streams are refused this way too, so only /me decides.
+     * If /me cannot be asked, its error goes out and the session stays.
+     */
     private suspend fun send(method: String, url: HttpUrl): Response {
         val t = token
         var cid = clientId(null)
@@ -156,12 +164,17 @@ object Api {
             if (res.code != 401) return res
             if (!retried) {
                 retried = true
-                val fresh = try { clientId(cid) } catch (_: ScError) { return res }
+                val fresh = try { clientId(cid) } catch (e: ScError) { res.close(); throw e }
                 if (fresh != cid) { res.close(); cid = fresh; continue }
             }
             if (t == null) return res
             res.close()
-            if (token == t) setSession(null)             // not a newer sign-in
+            recovery.withLock {
+                if (token == t) {                        // not a newer sign-in
+                    if (me(t) != null) throw ScError("access_denied")
+                    if (token == t) setSession(null)
+                }
+            }
             throw ScError("session_expired")
         }
     }

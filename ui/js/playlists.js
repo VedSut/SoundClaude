@@ -94,10 +94,16 @@ export async function askRename(old) {
 
 const pickRow = (id, p) => `<button type="button" data-pick="${esc(id)}"><img src="${esc(art(p, "t67x67"))}" alt=""><b>${esc(p.title)}</b><small>${p.track_count ?? 0}</small></button>`;
 
+/** The SoundCloud half of the dialog. Says so when a part is missing: an empty
+    space would look as if the account had no playlists. */
+export const remoteRows = (list, partly) =>
+  (list.length ? `<p>С SoundCloud. Изменить их можно только на сайте, поэтому на этом компьютере появится копия с этим треком.</p>${list.map((p) => pickRow("sc:" + p.id, p)).join("")}` : "") +
+  (partly ? "<p>Часть плейлистов с SoundCloud не загрузилась. Проверьте интернет и откройте это окно ещё раз.</p>" : "");
+
 /** "Add to playlist": resolves to the message to show, or null. The account's
     playlists are listed too. They cannot be changed from here (a captcha), so
     picking one makes a copy on this computer; later tracks go into that copy.
-    `account`: () => their list, `tracksOf`: (id) => the tracks of one. */
+    `account`: () => { list, partly }, `tracksOf`: (id) => the tracks of one. */
 export async function addDialog(t, account, tracksOf) {
   const lists = await own();
   let remote = [];
@@ -105,8 +111,9 @@ export async function addDialog(t, account, tracksOf) {
     const box = d.querySelector(".dlg-remote");
     try {
       const copied = new Set(mine.map((l) => l.from).filter(Boolean));
-      remote = (await account()).filter((p) => !copied.has(String(p.id)));
-      box.innerHTML = remote.length ? `<p>С SoundCloud. Изменить их можно только на сайте, поэтому на этом компьютере появится копия с этим треком.</p>${remote.map((p) => pickRow("sc:" + p.id, p)).join("")}` : "";
+      const { list, partly } = await account();
+      remote = list.filter((p) => !copied.has(String(p.id)));
+      box.innerHTML = remoteRows(remote, partly);
     } catch { box.innerHTML = "<p>Плейлисты с SoundCloud не загрузились. Проверьте интернет.</p>"; }
   };
   const pick = await ask({ head: "Добавить в плейлист", text: t.title, body: `<div class="dlg-list">
